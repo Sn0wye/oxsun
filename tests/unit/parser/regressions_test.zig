@@ -1046,3 +1046,24 @@ test "test262 edge cases: yield spread, for-of in, async of arrow, let, using ne
     try testing.expect(std.mem.indexOf(u8, out, "async (of) =>") != null);
     try testing.expect(std.mem.indexOf(u8, out, "for (let in {})") != null);
 }
+
+test "typed private class fields parse and strip type annotations without semicolons" {
+    const alloc = testing.allocator;
+    const out = try renderTs(
+        \\class A {
+        \\  #a: string = ''
+        \\  #b: Foo | null = null
+        \\  #c?: number
+        \\  #d: Map<string, number> = new Map()
+        \\}
+    , alloc);
+    defer alloc.free(out);
+    try testing.expect(std.mem.indexOf(u8, out, "#a = '';") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "#b = null;") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "#c;") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "#d = new Map();") != null);
+    try testing.expect(std.mem.indexOf(u8, out, ": string") == null);
+    try testing.expect(std.mem.indexOf(u8, out, "Foo | null") == null);
+    try testing.expect(std.mem.indexOf(u8, out, ": number") == null);
+    try testing.expect(std.mem.indexOf(u8, out, "Map<string, number>") == null);
+}

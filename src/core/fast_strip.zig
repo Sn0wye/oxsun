@@ -178,10 +178,7 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
 
         // Bail out cleanly on constructs handled by the full AST pipeline.
         switch (k) {
-            .invalid, .at, .kw_import, .kw_enum, .kw_namespace, .kw_module, .kw_using, .kw_declare, .kw_implements, .kw_as, .kw_satisfies, .kw_async, .kw_await, .kw_abstract => return null,
-            .private_name => {
-                if (class_depth == 0) return null;
-            },
+            .invalid, .at, .kw_import, .kw_enum, .kw_namespace, .kw_module, .kw_using, .kw_declare, .kw_implements, .kw_as, .kw_satisfies, .kw_async, .kw_await, .kw_abstract, .private_name => return null,
             .kw_extends => {
                 const nk = lx.peek().kind;
                 if (nk == .kw_void or nk == .kw_null or nk == .lbrace or nk == .lbracket) return null;
@@ -790,10 +787,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
         if (k == .eof) break;
 
         switch (k) {
-            .invalid, .at, .kw_import, .kw_enum, .kw_namespace, .kw_module, .kw_using, .kw_declare, .kw_implements, .kw_as, .kw_satisfies, .kw_async, .kw_await, .kw_abstract => return false,
-            .private_name => {
-                if (class_depth == 0) return false;
-            },
+            .invalid, .at, .kw_import, .kw_enum, .kw_namespace, .kw_module, .kw_using, .kw_declare, .kw_implements, .kw_as, .kw_satisfies, .kw_async, .kw_await, .kw_abstract, .private_name => return false,
             .kw_extends => {
                 const nk = lx.peek().kind;
                 if (nk == .kw_void or nk == .kw_null or nk == .lbrace or nk == .lbracket) return false;
