@@ -283,7 +283,10 @@ pub const Codegen = struct {
             .yield_expr => try self.genYield(node.yield_expr),
             .await_expr => {
                 try self.w("await ");
+                const wrap = self.unaryArgNeedsParens(node.await_expr.argument);
+                if (wrap) try self.w("(");
                 try self.gen(node.await_expr.argument);
+                if (wrap) try self.w(")");
             },
             .rest_elem => {
                 try self.w("...");

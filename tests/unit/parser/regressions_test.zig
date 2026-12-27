@@ -1067,3 +1067,30 @@ test "typed private class fields parse and strip type annotations without semico
     try testing.expect(std.mem.indexOf(u8, out, ": number") == null);
     try testing.expect(std.mem.indexOf(u8, out, "Map<string, number>") == null);
 }
+
+test "await preserves parentheses around assignment expressions" {
+    const alloc = testing.allocator;
+    const out = try renderTs(
+        \\async function f(filePath: string) {
+        \\  let persistedDocumentPromise: Promise<object> | undefined
+        \\  let cachedDocumentPromise: Promise<object> | undefined
+        \\  const document = filePath
+        \\    ? await (persistedDocumentPromise ??= (async () => {
+        \\        return {}
+        \\      })())
+        \\    : await (cachedDocumentPromise ??= getOpenAPIDocument(state))
+        \\  await (a = b)
+        \\  await (a ||= b)
+        \\  await (a &&= b)
+        \\  await (a += b)
+        \\  return document
+        \\}
+    , alloc);
+    defer alloc.free(out);
+    try testing.expect(std.mem.indexOf(u8, out, "await (persistedDocumentPromise ??= ") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "await (cachedDocumentPromise ??= getOpenAPIDocument(state))") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "await (a = b)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "await (a ||= b)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "await (a &&= b)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "await (a += b)") != null);
+}
