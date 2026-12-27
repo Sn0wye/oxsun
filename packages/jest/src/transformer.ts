@@ -1,0 +1,62 @@
+import { transformSync } from '@oxsun/transform'
+import { buildCachePrefix, computeCacheKey } from './cache.js'
+import {
+  JS_PARSER,
+  JSX_PARSER,
+  TS_PARSER,
+  TSX_PARSER,
+  classifyExtension,
+  withParser,
+} from './extension.js'
+import type {
+  JestTransformOptions,
+  OxsunJestTransformer,
+  TransformOptions,
+  TransformedSource,
+} from './types.js'
+
+export function createTransformer(options: TransformOptions = {}): OxsunJestTransformer {
+  const baseOptions: TransformOptions =
+    options.sourcemap === undefined && options.inlineSourceMap === undefined
+      ? { ...options, sourcemap: true }
+      : options
+
+  const hasExplicitParser = baseOptions.jsc?.parser != null
+
+  const optsByExt: readonly [TransformOptions, TransformOptions, TransformOptions, TransformOptions] =
+    hasExplicitParser
+      ? [baseOptions, baseOptions, baseOptions, baseOptions]
+      : [
+          withParser(baseOptions, TS_PARSER),
+          withParser(baseOptions, TSX_PARSER),
+          withParser(baseOptions, JS_PARSER),
+          withParser(baseOptions, JSX_PARSER),
+        ]
+
+  const cachePrefix = buildCachePrefix(baseOptions)
+
+  return {
+    canInstrument: false,
+
+    process(sourceText: string, sourcePath: string): TransformedSource {
+      const opts = hasExplicitParser ? baseOptions : optsByExt[classifyExtension(sourcePath)]
+      const result = transformSync(sourcePath, sourceText, opts)
+      if (result.map != null) {
+        return { code: result.code, map: result.map }
+      }
+      return { code: result.code }
+    },
+
+    getCacheKey(sourceText: string, sourcePath: string, transformOptions?: JestTransformOptions): string {
+      return computeCacheKey(cachePrefix, sourceText, sourcePath, transformOptions)
+    },
+
+    createTransformer,
+  }
+}
+
+export const defaultTransformer = createTransformer()
+
+export const canInstrument = defaultTransformer.canInstrument
+export const process = defaultTransformer.process
+export const getCacheKey = defaultTransformer.getCacheKey
