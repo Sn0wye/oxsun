@@ -10,7 +10,8 @@
   "workspaces": [
     "packages/transform",
     "packages/parser",
-    "packages/cli"
+    "packages/cli",
+    "packages/jest"
   ],
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
