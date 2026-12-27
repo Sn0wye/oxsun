@@ -5,7 +5,9 @@ const std = @import("std");
 test {
     // unit: parser
     _ = @import("unit/parser/parser_test.zig");
-    _ = @import("unit/parser/regressions_test.zig");
+    _ = @import("unit/parser/ts_syntax_test.zig");
+    _ = @import("unit/parser/jsx_parser_test.zig");
+    _ = @import("unit/parser/js_syntax_test.zig");
     // unit: core
     _ = @import("unit/core/cache_test.zig");
     _ = @import("unit/core/checker_test.zig");
