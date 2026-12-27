@@ -632,6 +632,12 @@ pub fn parsePrimary(self: *Parser) anyerror!@import("ast").NodeId {
             return try self.arena.pushNewExpr(.{ .callee = callee, .args = args, .span = sp0 });
         },
         .lparen => return self.parseParenExprOrArrow(false, sp0),
+        .regex => {
+            const raw = self.cur.raw;
+            const sp = self.cur.span;
+            self.advance();
+            return try self.arena.push(.{ .regex_lit = .{ .raw = raw, .span = sp } });
+        },
         .slash, .slash_eq => {
             const re_tok = self.lx.reLexRegex(sp0.start);
             if (re_tok.kind != .regex) {
