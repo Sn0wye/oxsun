@@ -173,3 +173,210 @@ test "phase 3: cross-file relative import checks" {
     defer res3.deinit(testing.allocator);
     try expectNoErrors(res3);
 }
+
+test "resolves value and type re-exports through barrel index and chains" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.createDirPath(testing.io, "barrel/nested");
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "barrel/nested/route.ts",
+        .data =
+        \\export const ROUTES_METADATA = Symbol('routes')
+        \\export interface RouteMetadata { path: string; method: string }
+        \\export type RouteMethod = 'GET' | 'POST'
+        \\export function route(path: string): string { return path }
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "barrel/nested/index.ts",
+        .data =
+        \\export { route, ROUTES_METADATA } from './route'
+        \\export type { RouteMetadata, RouteMethod } from './route'
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "barrel/index.ts",
+        .data =
+        \\export { route, ROUTES_METADATA, type RouteMetadata } from './nested'
+        \\export type { RouteMethod } from './nested'
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "star.ts",
+        .data =
+        \\export * from './barrel'
+        \\
+        ,
+    });
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(testing.io, &path_buf);
+    const dir_path = path_buf[0..dir_len];
+    const main_path = try std.fs.path.join(testing.allocator, &.{ dir_path, "consumer.ts" });
+    defer testing.allocator.free(main_path);
+
+    const src =
+        \\import { route, ROUTES_METADATA, type RouteMetadata } from './barrel'
+        \\import type { RouteMethod } from './barrel'
+        \\import { route as starRoute, type RouteMethod as StarMethod } from './star'
+        \\const m: RouteMetadata = { path: '/ok', method: 'GET' }
+        \\const verb: RouteMethod = 'POST'
+        \\const verb2: StarMethod = 'GET'
+        \\const p: string = route(m.path)
+        \\const p2: string = starRoute(m.path)
+        \\console.log(ROUTES_METADATA, verb, verb2, p, p2)
+        \\
+    ;
+    var res = try compileWithCheck(src, main_path, true, testing.allocator);
+    defer res.deinit(testing.allocator);
+    try expectNoErrors(res);
+}
+
+test "resolves relative import type and elided interface imports" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "types.ts",
+        .data =
+        \\export interface Foo { a: string }
+        \\export type Bar = 'x' | 'y'
+        \\export type Obj = { id: number; label: string }
+        \\export const VALUE = 42
+        \\
+        ,
+    });
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(testing.io, &path_buf);
+    const dir_path = path_buf[0..dir_len];
+    const main_path = try std.fs.path.join(testing.allocator, &.{ dir_path, "consumer.ts" });
+    defer testing.allocator.free(main_path);
+
+    const src =
+        \\import type { Foo } from './types'
+        \\import type { Bar, Obj } from './types'
+        \\import { VALUE, type Foo as Foo2 } from './types'
+        \\import { Obj as ObjValueImport } from './types'
+        \\const f: Foo = { a: 'hi' }
+        \\const f2: Foo2 = { a: 'bye' }
+        \\const b: Bar = 'x'
+        \\const o: Obj = { id: VALUE, label: f.a }
+        \\const o2: ObjValueImport = { id: 1, label: f2.a }
+        \\console.log(f, f2, b, o, o2)
+        \\
+    ;
+    var res = try compileWithCheck(src, main_path, true, testing.allocator);
+    defer res.deinit(testing.allocator);
+    try expectNoErrors(res);
+}
+
+test "narrows union types with typeof including Constructor<T>" {
+    const src =
+        \\type Constructor<T = any> = new (...args: any[]) => T
+        \\function tokenName(identifier: string | symbol | Constructor<any>): string | symbol {
+        \\  if (typeof identifier === 'symbol') {
+        \\    return identifier
+        \\  }
+        \\  if (typeof identifier === 'string') {
+        \\    return identifier
+        \\  }
+        \\  return 'ctor'
+        \\}
+        \\function onlySymbol(identifier: string | symbol | Constructor<any>): symbol {
+        \\  if (typeof identifier !== 'symbol') {
+        \\    return Symbol('fallback')
+        \\  }
+        \\  return identifier
+        \\}
+        \\console.log(tokenName('a'), onlySymbol(Symbol('b')))
+        \\
+    ;
+    var res = try compileWithCheck(src, "narrow.ts", true, testing.allocator);
+    defer res.deinit(testing.allocator);
+    try expectNoErrors(res);
+}
+
+test "accepts regex literals in expression contexts" {
+    const src =
+        \\const r1 = /abc/
+        \\const r2 = /[a-z]/g
+        \\const r3 = /foo\/bar/i
+        \\function testRe(s: string): boolean {
+        \\  return r1.test(s) && r2.test(s) && /xyz/.test(s) && r3.test(s)
+        \\}
+        \\console.log(testRe('abc'))
+        \\
+    ;
+    var res = try compileWithCheck(src, "regex.ts", true, testing.allocator);
+    defer res.deinit(testing.allocator);
+    try expectNoErrors(res);
+}
+
+test "infers bigint for n-suffixed literals and arithmetic/bitwise ops" {
+    const src =
+        \\const one = 1n
+        \\const mod = 1000000007n
+        \\function modMul(base: bigint, factor: bigint, modulus: bigint): bigint {
+        \\  const rem: bigint = base % modulus
+        \\  const prod: bigint = rem * factor
+        \\  const sum: bigint = prod + one
+        \\  const masked: bigint = sum & 0xffn
+        \\  const shifted: bigint = masked >> 1n
+        \\  const neg: bigint = -shifted
+        \\  return ~neg
+        \\}
+        \\let counter = 0n
+        \\counter++
+        \\const out: bigint = modMul(counter, 3n, mod)
+        \\console.log(out)
+        \\
+    ;
+    var res = try compileWithCheck(src, "bigint.ts", true, testing.allocator);
+    defer res.deinit(testing.allocator);
+    try expectNoErrors(res);
+}
+
+test "handles circular re-exports and sequential checks without crashing" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "a.ts",
+        .data =
+        \\export { valB } from './b'
+        \\export const valA = 1
+        \\
+        ,
+    });
+    try tmp.dir.writeFile(testing.io, .{
+        .sub_path = "b.ts",
+        .data =
+        \\export { valA } from './a'
+        \\export const valB = 2
+        \\
+        ,
+    });
+
+    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const dir_len = try tmp.dir.realPath(testing.io, &path_buf);
+    const dir_path = path_buf[0..dir_len];
+    const main_a = try std.fs.path.join(testing.allocator, &.{ dir_path, "main_a.ts" });
+    defer testing.allocator.free(main_a);
+    const main_b = try std.fs.path.join(testing.allocator, &.{ dir_path, "main_b.ts" });
+    defer testing.allocator.free(main_b);
+
+    for (0..10) |_| {
+        var res_a = try compileWithCheck("import { valA, valB } from './a'\nconsole.log(valA, valB)\n", main_a, true, testing.allocator);
+        defer res_a.deinit(testing.allocator);
+        try expectNoErrors(res_a);
+
+        var res_b = try compileWithCheck("import { valA, valB } from './b'\nconsole.log(valA, valB)\n", main_b, true, testing.allocator);
+        defer res_b.deinit(testing.allocator);
+        try expectNoErrors(res_b);
+    }
+}

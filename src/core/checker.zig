@@ -108,6 +108,7 @@ const ModuleExports = struct {
     values: std.StringHashMapUnmanaged(Type) = .empty,
     types: std.StringHashMapUnmanaged(Type) = .empty,
     default_value: ?Type = null,
+    has_unresolved_star: bool = false,
 };
 
 pub const Checker = struct {
@@ -118,11 +119,13 @@ pub const Checker = struct {
     io: ?std.Io,
     diags: *DiagnosticList,
     module_cache: std.StringHashMapUnmanaged(ModuleExports) = .empty,
+    shared_cache: ?*std.StringHashMapUnmanaged(ModuleExports) = null,
     depth: u8 = 0,
     files_loaded: usize = 0,
+    shared_files_loaded: ?*usize = null,
 
-    const MAX_IMPORT_DEPTH: u8 = 2;
-    const MAX_IMPORTED_FILES: usize = 32;
+    const MAX_IMPORT_DEPTH: u8 = 8;
+    const MAX_IMPORTED_FILES: usize = 64;
 
     pub fn init(
         arena: *const ast.Arena,
@@ -489,7 +492,7 @@ pub const Checker = struct {
                             if (exports.types.get(imported_name)) |t| {
                                 try scope.types.put(self.alloc, local_name, t);
                                 continue;
-                            } else if (exports.values.get(imported_name) == null) {
+                            } else if (exports.values.get(imported_name) == null and !exports.has_unresolved_star) {
                                 try self.report(local_span, "Module '{s}' has no exported member '{s}'", .{ specifier orelse "", imported_name });
                             }
                         } else {
@@ -498,7 +501,7 @@ pub const Checker = struct {
                             } else if (exports.types.get(imported_name)) |t| {
                                 try scope.types.put(self.alloc, local_name, t);
                                 resolved_ty = .any;
-                            } else {
+                            } else if (!exports.has_unresolved_star) {
                                 try self.report(local_span, "Module '{s}' has no exported member '{s}'", .{ specifier orelse "", imported_name });
                             }
                         }
@@ -524,13 +527,16 @@ pub const Checker = struct {
 
     fn loadModuleExports(self: *Checker, specifier: []const u8) ?ModuleExports {
         const io = self.io orelse return null;
-        if (self.depth >= MAX_IMPORT_DEPTH or self.files_loaded >= MAX_IMPORTED_FILES) return null;
+        const cache = self.shared_cache orelse &self.module_cache;
+        const files_loaded = self.shared_files_loaded orelse &self.files_loaded;
+        if (self.depth >= MAX_IMPORT_DEPTH or files_loaded.* >= MAX_IMPORTED_FILES) return null;
         if (self.filename.len == 0) return null;
 
         const base_dir = std.fs.path.dirname(self.filename) orelse ".";
-        const candidate_base = std.fs.path.join(self.alloc, &.{ base_dir, specifier }) catch return null;
+        const candidate_base = std.fs.path.resolve(self.alloc, &.{ base_dir, specifier }) catch
+            (std.fs.path.join(self.alloc, &.{ base_dir, specifier }) catch return null);
 
-        if (self.module_cache.get(candidate_base)) |cached| return cached;
+        if (cache.get(candidate_base)) |cached| return cached;
 
         const exts = [_][]const u8{ "", ".ts", ".tsx", ".mts", ".cts", "/index.ts", "/index.tsx" };
         var found_path: ?[]const u8 = null;
@@ -548,7 +554,10 @@ pub const Checker = struct {
         const mod_path = found_path orelse return null;
         const mod_src = file_bytes orelse return null;
 
-        self.files_loaded += 1;
+        files_loaded.* += 1;
+
+        // Guard against circular imports / re-exports before recursing.
+        cache.put(self.alloc, candidate_base, .{ .has_unresolved_star = true }) catch {};
 
         var mod_arena = ast.Arena.init(self.alloc);
         var mod_diags = DiagnosticList{};
@@ -569,9 +578,9 @@ pub const Checker = struct {
             .filename = mod_path,
             .io = self.io,
             .diags = &mod_diags,
-            .module_cache = self.module_cache,
+            .shared_cache = cache,
+            .shared_files_loaded = files_loaded,
             .depth = self.depth + 1,
-            .files_loaded = self.files_loaded,
         };
 
         var mod_scope = Scope{ .parent = null };
@@ -589,24 +598,112 @@ pub const Checker = struct {
                         exports.default_value = sub.inferExpr(e, &mod_scope) catch .any;
                     },
                     .named => |n| {
-                        for (n.specifiers) |sp| {
-                            const local_n = sub.identName(sp.local) orelse continue;
-                            const exp_n = sub.identName(sp.exported) orelse local_n;
-                            if (mod_scope.bindings.get(local_n)) |b| {
-                                exports.values.put(self.alloc, exp_n, b.ty) catch {};
+                        if (n.source) |src_id| {
+                            const re_spec: ?[]const u8 = switch (mod_arena.get(src_id).*) {
+                                .str_lit => |sl| sl.value,
+                                else => null,
+                            };
+                            const re_exports: ?ModuleExports = if (re_spec != null and isRelativeSpecifier(re_spec.?))
+                                sub.loadModuleExports(re_spec.?)
+                            else
+                                null;
+                            for (n.specifiers) |sp| {
+                                const local_n = sub.identName(sp.local) orelse continue;
+                                const exp_n = sub.identName(sp.exported) orelse local_n;
+                                const sp_type_only = n.is_type_only or sp.is_type_only;
+                                if (re_exports) |rx| {
+                                    if (sp_type_only) {
+                                        if (rx.types.get(local_n)) |t| {
+                                            exports.types.put(self.alloc, exp_n, t) catch {};
+                                        } else if (rx.values.get(local_n) != null or rx.has_unresolved_star) {
+                                            exports.types.put(self.alloc, exp_n, .any) catch {};
+                                        }
+                                    } else if (std.mem.eql(u8, local_n, "default")) {
+                                        if (rx.default_value) |dv| {
+                                            exports.values.put(self.alloc, exp_n, dv) catch {};
+                                        } else if (rx.has_unresolved_star) {
+                                            exports.values.put(self.alloc, exp_n, .any) catch {};
+                                        }
+                                    } else {
+                                        const found_val = rx.values.get(local_n);
+                                        const found_ty = rx.types.get(local_n);
+                                        if (found_val) |v| {
+                                            exports.values.put(self.alloc, exp_n, v) catch {};
+                                        }
+                                        if (found_ty) |t| {
+                                            exports.types.put(self.alloc, exp_n, t) catch {};
+                                        }
+                                        if (found_val == null and found_ty == null and rx.has_unresolved_star) {
+                                            exports.values.put(self.alloc, exp_n, .any) catch {};
+                                            exports.types.put(self.alloc, exp_n, .any) catch {};
+                                        }
+                                    }
+                                } else {
+                                    // Unresolved re-export source (external package, path alias, depth limit)
+                                    if (sp_type_only) {
+                                        exports.types.put(self.alloc, exp_n, .any) catch {};
+                                    } else {
+                                        exports.values.put(self.alloc, exp_n, .any) catch {};
+                                        exports.types.put(self.alloc, exp_n, .any) catch {};
+                                    }
+                                }
                             }
-                            if (mod_scope.types.get(local_n)) |t| {
-                                exports.types.put(self.alloc, exp_n, t) catch {};
+                        } else {
+                            for (n.specifiers) |sp| {
+                                const local_n = sub.identName(sp.local) orelse continue;
+                                const exp_n = sub.identName(sp.exported) orelse local_n;
+                                if (mod_scope.bindings.get(local_n)) |b| {
+                                    exports.values.put(self.alloc, exp_n, b.ty) catch {};
+                                    if (std.mem.eql(u8, exp_n, "default")) {
+                                        exports.default_value = b.ty;
+                                    }
+                                }
+                                if (mod_scope.types.get(local_n)) |t| {
+                                    exports.types.put(self.alloc, exp_n, t) catch {};
+                                }
                             }
                         }
                     },
-                    .all => {},
+                    .all => |a| {
+                        const re_spec: ?[]const u8 = switch (mod_arena.get(a.source).*) {
+                            .str_lit => |sl| sl.value,
+                            else => null,
+                        };
+                        if (a.exported) |ns_id| {
+                            if (sub.identName(ns_id)) |ns_name| {
+                                if (a.is_type_only) {
+                                    exports.types.put(self.alloc, ns_name, .object) catch {};
+                                } else {
+                                    exports.values.put(self.alloc, ns_name, .object) catch {};
+                                    exports.types.put(self.alloc, ns_name, .object) catch {};
+                                }
+                            }
+                        } else if (re_spec != null and isRelativeSpecifier(re_spec.?)) {
+                            if (sub.loadModuleExports(re_spec.?)) |rx| {
+                                var tit = rx.types.iterator();
+                                while (tit.next()) |entry| {
+                                    exports.types.put(self.alloc, entry.key_ptr.*, entry.value_ptr.*) catch {};
+                                }
+                                if (!a.is_type_only) {
+                                    var vit = rx.values.iterator();
+                                    while (vit.next()) |entry| {
+                                        exports.values.put(self.alloc, entry.key_ptr.*, entry.value_ptr.*) catch {};
+                                    }
+                                }
+                                if (rx.has_unresolved_star) exports.has_unresolved_star = true;
+                            } else {
+                                exports.has_unresolved_star = true;
+                            }
+                        } else {
+                            exports.has_unresolved_star = true;
+                        }
+                    },
                 },
                 else => {},
             }
         }
 
-        self.module_cache.put(self.alloc, candidate_base, exports) catch {};
+        cache.put(self.alloc, candidate_base, exports) catch {};
         return exports;
     }
 
@@ -654,6 +751,16 @@ pub const Checker = struct {
                 const name = self.identName(en.id) orelse return;
                 exports.values.put(self.alloc, name, .object) catch {};
                 exports.types.put(self.alloc, name, .number) catch {};
+            },
+            .ts_namespace => |ns| {
+                const name = self.identName(ns.id) orelse return;
+                exports.values.put(self.alloc, name, .object) catch {};
+                exports.types.put(self.alloc, name, .object) catch {};
+            },
+            .raw_decl => |rd| {
+                const name = self.rawDeclName(rd.kind, rd.span) orelse return;
+                const ty: Type = scope.types.get(name) orelse .any;
+                exports.types.put(self.alloc, name, ty) catch {};
             },
             else => {},
         }
@@ -787,7 +894,7 @@ pub const Checker = struct {
             },
             .null_lit => .null_t,
             .undefined_ref => .undefined_t,
-            .num_lit => .number,
+            .num_lit => |n| if (n.raw.len > 0 and n.raw[n.raw.len - 1] == 'n') .bigint else .number,
             .str_lit => .string,
             .bool_lit => .boolean,
             else => .any,
@@ -840,7 +947,7 @@ pub const Checker = struct {
             .block => |b| {
                 var child = Scope{ .parent = scope };
                 try self.hoistBody(b.body, &child, false);
-                for (b.body) |s| try self.checkStmt(s, &child);
+                try self.checkBlockBody(b.body, &child);
             },
             .expr_stmt => |es| {
                 _ = try self.inferExpr(es.expr, scope);
@@ -892,7 +999,7 @@ pub const Checker = struct {
                 const body_node = self.arena.get(f.body).*;
                 if (body_node == .block) {
                     try self.hoistBody(body_node.block.body, &fn_scope, false);
-                    for (body_node.block.body) |s| try self.checkStmt(s, &fn_scope);
+                    try self.checkBlockBody(body_node.block.body, &fn_scope);
                 }
             },
             .class_decl => |cls| {
@@ -916,8 +1023,12 @@ pub const Checker = struct {
             },
             .if_stmt => |is| {
                 _ = try self.inferExpr(is.cond, scope);
-                try self.checkStmt(is.consequent, scope);
-                if (is.alternate) |alt| try self.checkStmt(alt, scope);
+                var then_scope = try self.narrowScope(scope, is.cond, true);
+                try self.checkStmt(is.consequent, &then_scope);
+                if (is.alternate) |alt| {
+                    var else_scope = try self.narrowScope(scope, is.cond, false);
+                    try self.checkStmt(alt, &else_scope);
+                }
             },
             .for_stmt => |fs| {
                 var loop_scope = Scope{ .parent = scope };
@@ -982,7 +1093,7 @@ pub const Checker = struct {
 
     fn inferExpr(self: *Checker, expr_id: NodeId, scope: *Scope) anyerror!Type {
         return switch (self.arena.get(expr_id).*) {
-            .num_lit => .number,
+            .num_lit => |n| if (n.raw.len > 0 and n.raw[n.raw.len - 1] == 'n') .bigint else .number,
             .str_lit => .string,
             .template_lit => |tl| {
                 for (tl.exprs) |e| _ = try self.inferExpr(e, scope);
@@ -1000,11 +1111,19 @@ pub const Checker = struct {
             },
             .binary_expr => |be| {
                 const lt = try self.inferExpr(be.left, scope);
-                const rt = try self.inferExpr(be.right, scope);
+                const rt = if (be.op == .amp2) blk: {
+                    var rhs_scope = try self.narrowScope(scope, be.left, true);
+                    break :blk try self.inferExpr(be.right, &rhs_scope);
+                } else if (be.op == .pipe2) blk: {
+                    var rhs_scope = try self.narrowScope(scope, be.left, false);
+                    break :blk try self.inferExpr(be.right, &rhs_scope);
+                } else try self.inferExpr(be.right, scope);
+                const has_bigint = (lt == .bigint or rt == .bigint);
+                const both_bigint_or_any = (lt == .bigint or lt == .any) and (rt == .bigint or rt == .any);
                 return switch (be.op) {
                     .eq2, .eq3, .neq, .neq2, .lt, .lte, .gt, .gte, .in, .instanceof => .boolean,
-                    .minus, .star, .slash, .percent, .star2, .amp, .pipe, .caret, .lt2, .gt2, .gt3 => .number,
-                    .plus => if (lt == .string or rt == .string) .string else if (lt == .number and rt == .number) .number else .any,
+                    .minus, .star, .slash, .percent, .star2, .amp, .pipe, .caret, .lt2, .gt2, .gt3 => if (has_bigint and both_bigint_or_any) .bigint else .number,
+                    .plus => if (lt == .string or rt == .string) .string else if (has_bigint and both_bigint_or_any) .bigint else if (lt == .number and rt == .number) .number else .any,
                     .amp2, .pipe2, .question2 => try self.makeUnion(lt, rt),
                     .comma => rt,
                 };
@@ -1017,10 +1136,11 @@ pub const Checker = struct {
                     }
                     return .string;
                 }
-                _ = try self.inferExpr(ue.argument, scope);
+                const arg_ty = try self.inferExpr(ue.argument, scope);
                 return switch (ue.op) {
                     .bang, .delete => .boolean,
-                    .plus, .minus, .tilde => .number,
+                    .plus => .number,
+                    .minus, .tilde => if (arg_ty == .bigint) .bigint else .number,
                     .void => .undefined_t,
                     .typeof => .string,
                 };
@@ -1032,11 +1152,13 @@ pub const Checker = struct {
                         if (b.kind == .const_b) {
                             try self.report(id.span, "Cannot assign to '{s}' because it is a constant", .{id.name});
                         }
+                        if (b.ty == .bigint) return .bigint;
                     } else if (!isGlobal(id.name)) {
                         try self.report(id.span, "Cannot find name '{s}'", .{id.name});
                     }
                 } else {
-                    _ = try self.inferExpr(ue.argument, scope);
+                    const at = try self.inferExpr(ue.argument, scope);
+                    if (at == .bigint) return .bigint;
                 }
                 return .number;
             },
@@ -1119,8 +1241,10 @@ pub const Checker = struct {
             },
             .cond_expr => |ce| {
                 _ = try self.inferExpr(ce.cond, scope);
-                const ct = try self.inferExpr(ce.consequent, scope);
-                const at = try self.inferExpr(ce.alternate, scope);
+                var then_scope = try self.narrowScope(scope, ce.cond, true);
+                const ct = try self.inferExpr(ce.consequent, &then_scope);
+                var else_scope = try self.narrowScope(scope, ce.cond, false);
+                const at = try self.inferExpr(ce.alternate, &else_scope);
                 return try self.makeUnion(ct, at);
             },
             .arrow_fn => |af| {
@@ -1142,7 +1266,7 @@ pub const Checker = struct {
                     const b = self.arena.get(af.body).*;
                     if (b == .block) {
                         try self.hoistBody(b.block.body, &fn_scope, false);
-                        for (b.block.body) |s| try self.checkStmt(s, &fn_scope);
+                        try self.checkBlockBody(b.block.body, &fn_scope);
                     }
                     break :blk .any;
                 };
@@ -1168,7 +1292,7 @@ pub const Checker = struct {
                 const b = self.arena.get(f.body).*;
                 if (b == .block) {
                     try self.hoistBody(b.block.body, &fn_scope, false);
-                    for (b.block.body) |s| try self.checkStmt(s, &fn_scope);
+                    try self.checkBlockBody(b.block.body, &fn_scope);
                 }
                 const sig = try self.buildFnSig(f.params, f.param_types, f.param_defaults, f.return_type, scope);
                 return .{ .fn_t = sig };
@@ -1316,6 +1440,189 @@ pub const Checker = struct {
         return self.source[start..end];
     }
 
+    const TypeGuard = struct {
+        name: []const u8,
+        typeof_tag: []const u8,
+        is_eq: bool,
+    };
+
+    fn checkBlockBody(self: *Checker, body: []const NodeId, scope: *Scope) anyerror!void {
+        for (body) |s| {
+            try self.checkStmt(s, scope);
+            if (self.arena.get(s).* == .if_stmt) {
+                const is = self.arena.get(s).if_stmt;
+                if (is.alternate == null and self.alwaysTerminates(is.consequent)) {
+                    var false_guards = std.ArrayListUnmanaged(TypeGuard).empty;
+                    self.collectGuards(is.cond, false, &false_guards);
+                    for (false_guards.items) |g| {
+                        if (scope.lookup(g.name)) |existing| {
+                            const narrowed = try self.narrowByTypeof(existing.ty, g.typeof_tag, g.is_eq);
+                            try scope.bindings.put(self.alloc, g.name, .{
+                                .kind = existing.kind,
+                                .ty = narrowed,
+                                .span = existing.span,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn alwaysTerminates(self: *const Checker, stmt_id: NodeId) bool {
+        return switch (self.arena.get(stmt_id).*) {
+            .return_stmt, .throw_stmt => true,
+            .block => |b| blk: {
+                if (b.body.len == 0) break :blk false;
+                break :blk self.alwaysTerminates(b.body[b.body.len - 1]);
+            },
+            else => false,
+        };
+    }
+
+    fn collectGuards(self: *Checker, expr_id: NodeId, want_true: bool, out: *std.ArrayListUnmanaged(TypeGuard)) void {
+        switch (self.arena.get(expr_id).*) {
+            .unary_expr => |ue| {
+                if (ue.op == .bang) self.collectGuards(ue.argument, !want_true, out);
+            },
+            .binary_expr => |be| {
+                if (be.op == .amp2 and want_true) {
+                    self.collectGuards(be.left, true, out);
+                    self.collectGuards(be.right, true, out);
+                    return;
+                }
+                if (be.op == .pipe2 and !want_true) {
+                    self.collectGuards(be.left, false, out);
+                    self.collectGuards(be.right, false, out);
+                    return;
+                }
+                const is_eq_op: ?bool = switch (be.op) {
+                    .eq2, .eq3 => true,
+                    .neq, .neq2 => false,
+                    else => null,
+                };
+                if (is_eq_op) |eq_val| {
+                    const effective_eq = if (want_true) eq_val else !eq_val;
+                    if (self.matchTypeofComparison(be.left, be.right)) |m| {
+                        out.append(self.alloc, .{
+                            .name = m.name,
+                            .typeof_tag = m.tag,
+                            .is_eq = effective_eq,
+                        }) catch {};
+                    } else if (self.matchTypeofComparison(be.right, be.left)) |m| {
+                        out.append(self.alloc, .{
+                            .name = m.name,
+                            .typeof_tag = m.tag,
+                            .is_eq = effective_eq,
+                        }) catch {};
+                    }
+                }
+            },
+            else => {},
+        }
+    }
+
+    fn matchTypeofComparison(self: *const Checker, lhs: NodeId, rhs: NodeId) ?struct { name: []const u8, tag: []const u8 } {
+        const lnode = self.arena.get(lhs).*;
+        const rnode = self.arena.get(rhs).*;
+        if (lnode != .unary_expr or lnode.unary_expr.op != .typeof) return null;
+        if (rnode != .str_lit) return null;
+        const arg_name = self.identName(lnode.unary_expr.argument) orelse return null;
+        return .{ .name = arg_name, .tag = rnode.str_lit.value };
+    }
+
+    fn matchesTypeof(ty: Type, tag: []const u8) bool {
+        if (std.mem.eql(u8, tag, "string")) return ty == .string;
+        if (std.mem.eql(u8, tag, "number")) return ty == .number;
+        if (std.mem.eql(u8, tag, "boolean")) return ty == .boolean;
+        if (std.mem.eql(u8, tag, "bigint")) return ty == .bigint;
+        if (std.mem.eql(u8, tag, "symbol")) return ty == .symbol;
+        if (std.mem.eql(u8, tag, "undefined")) return ty == .undefined_t or ty == .void_t;
+        if (std.mem.eql(u8, tag, "function")) return ty == .fn_t;
+        if (std.mem.eql(u8, tag, "object")) return ty == .object or ty == .obj_shape or ty == .array or ty == .tuple or ty == .null_t;
+        return true;
+    }
+
+    fn typeofTagToType(tag: []const u8) ?Type {
+        if (std.mem.eql(u8, tag, "string")) return .string;
+        if (std.mem.eql(u8, tag, "number")) return .number;
+        if (std.mem.eql(u8, tag, "boolean")) return .boolean;
+        if (std.mem.eql(u8, tag, "bigint")) return .bigint;
+        if (std.mem.eql(u8, tag, "symbol")) return .symbol;
+        if (std.mem.eql(u8, tag, "undefined")) return .undefined_t;
+        return null;
+    }
+
+    fn narrowByTypeof(self: *Checker, ty: Type, tag: []const u8, is_eq: bool) !Type {
+        if (ty == .union_t) {
+            var out = std.ArrayListUnmanaged(Type).empty;
+            for (ty.union_t) |m| {
+                if (m == .any or m == .unknown) {
+                    if (is_eq) {
+                        if (typeofTagToType(tag)) |nt| {
+                            try out.append(self.alloc, nt);
+                        } else {
+                            try out.append(self.alloc, m);
+                        }
+                    } else {
+                        try out.append(self.alloc, m);
+                    }
+                    continue;
+                }
+                const matches = matchesTypeof(m, tag);
+                if (matches == is_eq) {
+                    try out.append(self.alloc, m);
+                }
+            }
+            if (out.items.len == 0) return .never;
+            if (out.items.len == 1) return out.items[0];
+            return .{ .union_t = try out.toOwnedSlice(self.alloc) };
+        }
+        if (ty == .any or ty == .unknown) {
+            if (is_eq) {
+                if (typeofTagToType(tag)) |nt| return nt;
+            }
+            return ty;
+        }
+        const matches = matchesTypeof(ty, tag);
+        if (matches == is_eq) return ty;
+        return .never;
+    }
+
+    fn narrowScope(self: *Checker, parent: *Scope, cond_id: NodeId, want_true: bool) !Scope {
+        var child = Scope{ .parent = parent };
+        var guards = std.ArrayListUnmanaged(TypeGuard).empty;
+        self.collectGuards(cond_id, want_true, &guards);
+        for (guards.items) |g| {
+            const existing = child.lookup(g.name) orelse continue;
+            const narrowed = try self.narrowByTypeof(existing.ty, g.typeof_tag, g.is_eq);
+            try child.bindings.put(self.alloc, g.name, .{
+                .kind = existing.kind,
+                .ty = narrowed,
+                .span = existing.span,
+            });
+        }
+        return child;
+    }
+
+    fn rawDeclName(self: *const Checker, kind: ast.RawDeclKind, sp: Span) ?[]const u8 {
+        const text = self.spanSlice(sp);
+        if (text.len == 0) return null;
+        var lx = lexer.Lexer.init(text);
+        var tok = lx.next();
+        while (tok.kind == .kw_export or tok.kind == .kw_default or tok.kind == .kw_declare) {
+            tok = lx.next();
+        }
+        const expected_kw: lexer.token.TokenKind = switch (kind) {
+            .interface => .kw_interface,
+            .type_alias => .kw_type,
+        };
+        if (tok.kind != expected_kw) return null;
+        tok = lx.next();
+        if (tok.kind != .ident) return null;
+        return text[tok.span.start..tok.span.end];
+    }
+
     fn parseRawDecl(self: *Checker, kind: ast.RawDeclKind, sp: Span, scope: *Scope) !void {
         const text = self.spanSlice(sp);
         if (text.len == 0) return;
@@ -1345,8 +1652,22 @@ pub const Checker = struct {
                 tok = lx.next();
                 if (tok.kind != .ident) return;
                 const name = text[tok.span.start..tok.span.end];
-                // Skip type params until `=`
-                while (tok.kind != .eof and tok.kind != .eq) tok = lx.next();
+                // Skip type params (respecting angle bracket nesting) until top-level `=`
+                var angle_depth: u32 = 0;
+                while (tok.kind != .eof) {
+                    if (tok.kind == .lt) {
+                        angle_depth += 1;
+                    } else if (tok.kind == .gt) {
+                        if (angle_depth > 0) angle_depth -= 1;
+                    } else if (tok.kind == .gt2) {
+                        angle_depth -|= 2;
+                    } else if (tok.kind == .gt3) {
+                        angle_depth -|= 3;
+                    } else if (tok.kind == .eq and angle_depth == 0) {
+                        break;
+                    }
+                    tok = lx.next();
+                }
                 if (tok.kind != .eq) return;
                 const eq_end = tok.span.end;
                 if (eq_end >= text.len) return;
@@ -1383,6 +1704,37 @@ pub const Checker = struct {
 
     fn parsePrimaryTypeLex(self: *Checker, first: lexer.token.Token, lx: *lexer.Lexer, text: []const u8, scope: *Scope) anyerror!Type {
         var base: Type = switch (first.kind) {
+            .kw_new => blk: {
+                // Constructor type: `new (...args: any[]) => T`
+                var paren_depth: u32 = 0;
+                var angle_depth: u32 = 0;
+                var bracket_depth: u32 = 0;
+                var brace_depth: u32 = 0;
+                while (true) {
+                    const p = lx.peek();
+                    if (p.kind == .eof) break;
+                    if (paren_depth == 0 and angle_depth == 0 and bracket_depth == 0 and brace_depth == 0 and
+                        (p.kind == .pipe or p.kind == .semicolon or p.kind == .comma or p.kind == .rbrace or p.kind == .rparen or p.kind == .rbracket))
+                    {
+                        break;
+                    }
+                    const t = lx.next();
+                    switch (t.kind) {
+                        .lparen => paren_depth += 1,
+                        .rparen => if (paren_depth > 0) { paren_depth -= 1; },
+                        .lt => angle_depth += 1,
+                        .gt => if (angle_depth > 0) { angle_depth -= 1; },
+                        .lbracket => bracket_depth += 1,
+                        .rbracket => if (bracket_depth > 0) { bracket_depth -= 1; },
+                        .lbrace => brace_depth += 1,
+                        .rbrace => if (brace_depth > 0) { brace_depth -= 1; },
+                        else => {},
+                    }
+                }
+                const sig = try self.alloc.create(FnSig);
+                sig.* = .{ .params = &.{}, .ret = .any, .min_args = 0 };
+                break :blk .{ .fn_t = sig };
+            },
             .kw_void => .void_t,
             .kw_null => .null_t,
             .string => .string,
