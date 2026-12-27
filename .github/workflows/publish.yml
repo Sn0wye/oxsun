@@ -193,3 +193,20 @@ jobs:
           cp -f README.md "$DIR/README.md"
           echo "Publishing $PACKAGE@$VERSION..."
           npm publish "$DIR" --provenance --access public
+
+      - name: Build and publish @oxsun/jest
+        shell: bash
+        run: |
+          DIR="./packages/jest"
+          PACKAGE=$(npm --prefix "$DIR" pkg get name | tr -d '"')
+          VERSION=$(npm --prefix "$DIR" pkg get version | tr -d '"')
+
+          echo "Checking npm package $PACKAGE@$VERSION"
+          if npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
+            echo "$PACKAGE@$VERSION already exists on npm, skipping."
+            exit 0
+          fi
+
+          npm run --prefix "$DIR" build
+          echo "Publishing $PACKAGE@$VERSION..."
+          npm publish "$DIR" --provenance --access public
