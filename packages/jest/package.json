@@ -41,14 +41,14 @@
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "@jest/globals": "^30.0.0",
-    "@types/node": "^26.4.0",
-    "jest": "^30.0.0",
-    "tsc-alias": "^1.9.2",
-    "typescript": "^7.0.2"
+    "@jest/globals": "^30.5.2",
+    "@types/node": "^26.6.11",
+    "jest": "^30.5.2",
+    "tsc-alias": "^1.9.12",
+    "typescript": "^7.1.2"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "license": "MIT",
   "repository": {
