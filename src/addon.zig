@@ -320,6 +320,55 @@ fn firstErrorMessage(alloc: std.mem.Allocator, result: CompileResult) ?[]u8 {
         (alloc.dupe(u8, "transform failed") catch null);
 }
 
+fn buildDiagnosticsArray(env: napi_env, diags: []const diagnostics.Diagnostic) ?napi_value {
+    var diags_arr: napi_value = null;
+    if (!ok(c.napi_create_array_with_length(env, diags.len, &diags_arr))) return null;
+    for (diags, 0..) |d, i| {
+        var dobj: napi_value = null;
+        if (!ok(c.napi_create_object(env, &dobj))) return null;
+        _ = setProp(env, dobj, "message", createString(env, d.message) orelse return null);
+        _ = setProp(env, dobj, "filename", createString(env, d.filename) orelse return null);
+        _ = setProp(env, dobj, "severity", createString(env, @tagName(d.severity)) orelse return null);
+        var line_val: napi_value = null;
+        _ = c.napi_create_uint32(env, d.line, &line_val);
+        _ = setProp(env, dobj, "line", line_val);
+        var col_val: napi_value = null;
+        _ = c.napi_create_uint32(env, d.col, &col_val);
+        _ = setProp(env, dobj, "column", col_val);
+        if (d.source_line) |sl| {
+            _ = setProp(env, dobj, "sourceLine", createString(env, sl) orelse return null);
+        }
+        var len_val: napi_value = null;
+        _ = c.napi_create_uint32(env, d.len, &len_val);
+        _ = setProp(env, dobj, "length", len_val);
+        if (!ok(c.napi_set_element(env, diags_arr, @intCast(i), dobj))) return null;
+    }
+    return diags_arr;
+}
+
+fn throwErrorWithDiagnostics(env: napi_env, msg: []const u8, diags: []const diagnostics.Diagnostic) napi_value {
+    const msg_val = createString(env, msg) orelse return throwError(env, "transform failed");
+    var err_val: napi_value = null;
+    if (!ok(c.napi_create_error(env, null, msg_val, &err_val))) {
+        return throwError(env, "transform failed");
+    }
+    if (buildDiagnosticsArray(env, diags)) |diags_arr| {
+        _ = setProp(env, err_val, "diagnostics", diags_arr);
+    }
+    _ = c.napi_throw(env, err_val);
+    return null;
+}
+
+fn rejectWithDiagnostics(env: napi_env, deferred: c.napi_deferred, msg: []const u8, diags: []const diagnostics.Diagnostic) void {
+    const msg_val = createString(env, msg) orelse return;
+    var err_val: napi_value = null;
+    if (!ok(c.napi_create_error(env, null, msg_val, &err_val))) return;
+    if (buildDiagnosticsArray(env, diags)) |diags_arr| {
+        _ = setProp(env, err_val, "diagnostics", diags_arr);
+    }
+    _ = c.napi_reject_deferred(env, deferred, err_val);
+}
+
 fn buildResultObject(env: napi_env, filename: []const u8, result: CompileResult) ?napi_value {
     var obj: napi_value = null;
     if (!ok(c.napi_create_object(env, &obj))) return null;
@@ -348,22 +397,7 @@ fn buildResultObject(env: napi_env, filename: []const u8, result: CompileResult)
         if (!setProp(env, obj, "declaration", null_val)) return null;
     }
 
-    var diags_arr: napi_value = null;
-    if (!ok(c.napi_create_array_with_length(env, result.diagnostics.len, &diags_arr))) return null;
-    for (result.diagnostics, 0..) |d, i| {
-        var dobj: napi_value = null;
-        if (!ok(c.napi_create_object(env, &dobj))) return null;
-        _ = setProp(env, dobj, "message", createString(env, d.message) orelse return null);
-        _ = setProp(env, dobj, "filename", createString(env, d.filename) orelse return null);
-        _ = setProp(env, dobj, "severity", createString(env, @tagName(d.severity)) orelse return null);
-        var line_val: napi_value = null;
-        _ = c.napi_create_uint32(env, d.line, &line_val);
-        _ = setProp(env, dobj, "line", line_val);
-        var col_val: napi_value = null;
-        _ = c.napi_create_uint32(env, d.col, &col_val);
-        _ = setProp(env, dobj, "column", col_val);
-        if (!ok(c.napi_set_element(env, diags_arr, @intCast(i), dobj))) return null;
-    }
+    const diags_arr = buildDiagnosticsArray(env, result.diagnostics) orelse return null;
     if (!setProp(env, obj, "diagnostics", diags_arr)) return null;
     return obj;
 }
@@ -493,8 +527,8 @@ fn transformCallback(env: napi_env, info: c.napi_callback_info) callconv(.c) nap
 
     if (firstErrorMessage(alloc, result)) |msg| {
         defer if (msg.len > 0) alloc.free(msg);
-        result.deinit(alloc);
-        return throwErrorAlloc(env, alloc, msg);
+        defer result.deinit(alloc);
+        return throwErrorWithDiagnostics(env, msg, result.diagnostics);
     }
     defer result.deinit(alloc);
 
@@ -596,8 +630,8 @@ fn transformFileCallback(env: napi_env, info: c.napi_callback_info) callconv(.c)
 
     if (firstErrorMessage(alloc, result)) |msg| {
         defer if (msg.len > 0) alloc.free(msg);
-        result.deinit(alloc);
-        return throwErrorAlloc(env, alloc, msg);
+        defer result.deinit(alloc);
+        return throwErrorWithDiagnostics(env, msg, result.diagnostics);
     }
     defer result.deinit(alloc);
 
@@ -655,7 +689,7 @@ fn asyncComplete(env: napi_env, status: c.napi_status, data: ?*anyopaque) callco
     const result = box.result.?;
     if (firstErrorMessage(alloc, result)) |msg| {
         defer if (msg.len > 0) alloc.free(msg);
-        rejectWith(env, box.deferred, msg);
+        rejectWithDiagnostics(env, box.deferred, msg, result.diagnostics);
         return;
     }
     const obj = buildResultObject(env, box.filename.bytes, result) orelse {

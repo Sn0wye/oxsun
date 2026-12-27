@@ -57,6 +57,8 @@ export interface TransformDiagnostic {
   severity: 'err' | 'warn' | 'hint'
   line: number
   column: number
+  sourceLine?: string
+  length?: number
 }
 
 export interface TransformResult {
