@@ -160,4 +160,33 @@ describe('transformer', () => {
     expect(result.code).not.toMatch(/: boolean/)
     expect(() => new vm.Script(result.code)).not.toThrow()
   })
+
+  it('preserves await and statement keywords after types and assertions without semicolons', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    const source = [
+      'async function run(a: unknown, fn: (x: unknown) => Promise<void>, opt?: () => void) {',
+      '  let t: any',
+      '  await Promise.resolve(t)',
+      '  let u: string | undefined',
+      '  await Promise.resolve(u)',
+      '  const x = a as MyType',
+      '  await fn(x)',
+      '  let e: Error',
+      '  e = a as Error',
+      '  await fn(e)',
+      '  const y = a satisfies MyType',
+      '  await fn(y)',
+      '  const z = opt!',
+      '  await z()',
+      '}',
+    ].join('\n')
+    const result = transformer.process(source, 'asi-await.ts')
+    expect(result.code).toMatch(/await Promise\.resolve\(t\)/)
+    expect(result.code).toMatch(/await Promise\.resolve\(u\)/)
+    expect(result.code).toMatch(/await fn\(x\)/)
+    expect(result.code).toMatch(/await fn\(e\)/)
+    expect(result.code).toMatch(/await fn\(y\)/)
+    expect(result.code).toMatch(/await z\(\)/)
+    expect(() => new vm.Script(result.code)).not.toThrow()
+  })
 })

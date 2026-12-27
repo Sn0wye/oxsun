@@ -509,3 +509,59 @@ test "typed private class fields parse and strip type annotations without semico
     try testing.expect(std.mem.indexOf(u8, out, ": number") == null);
     try testing.expect(std.mem.indexOf(u8, out, "Map<string, number>") == null);
 }
+
+test "type annotations and assertions without semicolons preserve next statement keywords" {
+    const alloc = testing.allocator;
+    const out = try renderTs(
+        \\async function f(a: unknown, b: () => Promise<void>, c?: () => void) {
+        \\  let t: any
+        \\  await Promise.resolve(t)
+        \\  let u: NodeJS.Timeout | undefined
+        \\  await Promise.resolve(u)
+        \\  const x = a as MyType
+        \\  await b()
+        \\  let e: Error
+        \\  e = a as Error
+        \\  await b()
+        \\  const y = a satisfies MyType
+        \\  await b()
+        \\  const z = c!
+        \\  await z()
+        \\}
+        \\function* g() {
+        \\  let t: any
+        \\  yield 1
+        \\}
+        \\function h(o: any) {
+        \\  let t: any
+        \\  typeof t
+        \\  let u: any
+        \\  void u
+        \\  let v: any
+        \\  delete o.a
+        \\  let w: any
+        \\  new Map()
+        \\  if (o) {
+        \\    let r: any
+        \\    return r
+        \\  }
+        \\  let err: any
+        \\  throw err
+        \\}
+    , alloc);
+    defer alloc.free(out);
+
+    try testing.expect(std.mem.indexOf(u8, out, "await Promise.resolve(t);") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "await Promise.resolve(u);") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "const x = a;\n  await b();") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "e = a;\n  await b();") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "const y = a;\n  await b();") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "const z = c;\n  await z();") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "yield 1;") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "typeof t;") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "void u;") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "delete o.a;") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "new Map();") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "return r;") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "throw err;") != null);
+}
