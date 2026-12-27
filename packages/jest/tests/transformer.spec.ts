@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import vm from 'node:vm'
 import { describe, expect, it } from '@jest/globals'
 import defaultTransformer, {
   canInstrument,
@@ -56,5 +58,52 @@ describe('transformer', () => {
     expect(transformer.process('export const x = 1 + 2', 'plain.js').code).toMatch(/export const x/)
     expect(transformer.process('export const El = () => <span />', 'el.jsx').code).toMatch(/span/)
     expect(transformer.process('export const m = 7', 'mod.mjs').code).toMatch(/export const m/)
+  })
+
+  it('resolves @oxsun/jest via require.resolve', () => {
+    const require = createRequire(import.meta.url)
+    expect(require.resolve('@oxsun/jest')).toMatch(/packages[\\/]jest[\\/]dist[\\/]index\.js$/)
+  })
+
+  it('strips type annotations from private class fields', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    const source = [
+      'class A {',
+      "  #a: string = ''",
+      '  #b: Foo | null = null',
+      '  #c?: number',
+      '  #d: Map<string, number> = new Map()',
+      '}',
+    ].join('\n')
+    const result = transformer.process(source, 'private-fields.ts')
+    expect(result.code).not.toMatch(/: string/)
+    expect(result.code).not.toMatch(/Foo \| null/)
+    expect(result.code).not.toMatch(/: number/)
+    expect(result.code).not.toMatch(/Map<string, number>/)
+    expect(result.code).toMatch(/#a\s*=\s*''/)
+    expect(result.code).toMatch(/#b\s*=\s*null/)
+    expect(result.code).toMatch(/#c;/)
+    expect(result.code).toMatch(/#d\s*=\s*new Map\(\)/)
+    expect(() => new vm.Script(result.code)).not.toThrow()
+  })
+
+  it('preserves parentheses around assignment expressions inside await', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    const source = [
+      'async function load(filePath: string, state: unknown) {',
+      '  let persistedDocumentPromise: Promise<object> | undefined',
+      '  let cachedDocumentPromise: Promise<object> | undefined',
+      '  const document = filePath',
+      '    ? await (persistedDocumentPromise ??= (async () => {',
+      '        return {}',
+      '      })())',
+      '    : await (cachedDocumentPromise ??= getOpenAPIDocument(state))',
+      '  return document',
+      '}',
+    ].join('\n')
+    const result = transformer.process(source, 'await-assign.ts')
+    expect(result.code).toMatch(/await \(persistedDocumentPromise \?\?=/)
+    expect(result.code).toMatch(/await \(cachedDocumentPromise \?\?= getOpenAPIDocument\(state\)\)/)
+    expect(() => new vm.Script(result.code)).not.toThrow()
   })
 })
