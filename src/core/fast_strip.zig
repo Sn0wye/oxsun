@@ -60,6 +60,21 @@ fn skipGenericArgs(lx: *Lexer) bool {
     return true;
 }
 
+fn isArrowParamList(lx_in: Lexer) bool {
+    var lx = lx_in;
+    var depth: u32 = 1;
+    while (depth > 0) {
+        const t = lx.next();
+        switch (t.kind) {
+            .eof, .invalid => return false,
+            .lparen => depth += 1,
+            .rparen => depth -= 1,
+            else => {},
+        }
+    }
+    return lx.peek().kind == .arrow;
+}
+
 fn isTypeContinueAfter(k: TokenKind) bool {
     return switch (k) {
         .pipe,
@@ -248,6 +263,7 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
     var expect_class_brace = false;
     var in_fn_header_paren = false;
     var fn_header_paren_depth: u32 = 0;
+    var fn_header_brace_depth: u32 = 0;
     var in_var_decl = false;
     var ternary_depth: u32 = 0;
 
@@ -331,6 +347,7 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
         if (k == .kw_function) {
             in_fn_header_paren = true;
             fn_header_paren_depth = paren_depth;
+            fn_header_brace_depth = brace_depth;
         }
         if (k == .kw_var or k == .kw_let or k == .kw_const) {
             in_var_decl = true;
@@ -339,6 +356,13 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
         }
 
         if (k == .lparen) {
+            if (!in_fn_header_paren and isArrowParamList(lx)) {
+                in_fn_header_paren = true;
+                fn_header_paren_depth = paren_depth;
+                fn_header_brace_depth = brace_depth;
+            } else if (in_fn_header_paren and isArrowParamList(lx)) {
+                return null;
+            }
             paren_depth += 1;
         } else if (k == .rparen) {
             if (paren_depth == 0) return null;
@@ -348,6 +372,9 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
                 const colon = lx.next();
                 if (colon.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..colon.span.start]);
                 const type_end = skipTypeExpr(&lx, true) orelse return null;
+                if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and lx.peek().kind != .lbrace) {
+                    return null;
+                }
                 copy_start = type_end;
                 prev_kind = .rparen;
                 in_fn_header_paren = false;
@@ -372,7 +399,7 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             }
             brace_depth -= 1;
         } else if (k == .question) {
-            if (in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and lx.peek().kind == .colon) {
+            if (in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and brace_depth == fn_header_brace_depth and lx.peek().kind == .colon) {
                 if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
                 _ = lx.next();
                 const type_end = skipTypeExpr(&lx, true) orelse return null;
@@ -384,7 +411,7 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
         } else if (k == .colon) {
             if (ternary_depth > 0) {
                 ternary_depth -= 1;
-            } else if (in_fn_header_paren and paren_depth == fn_header_paren_depth + 1) {
+            } else if (in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and brace_depth == fn_header_brace_depth) {
                 if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
                 const type_end = skipTypeExpr(&lx, true) orelse return null;
                 copy_start = type_end;
@@ -426,9 +453,10 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             }
         }
 
-        if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and k == .ident and lx.peek().kind == .lparen) {
+        if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and (k == .ident or k == .kw_get or k == .kw_set) and lx.peek().kind == .lparen) {
             in_fn_header_paren = true;
             fn_header_paren_depth = paren_depth;
+            fn_header_brace_depth = brace_depth;
         }
 
         prev_kind = k;
@@ -818,6 +846,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
     var expect_class_brace = false;
     var in_fn_header_paren = false;
     var fn_header_paren_depth: u32 = 0;
+    var fn_header_brace_depth: u32 = 0;
     var in_var_decl = false;
     var ternary_depth: u32 = 0;
 
@@ -911,6 +940,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
         if (k == .kw_function) {
             in_fn_header_paren = true;
             fn_header_paren_depth = paren_depth;
+            fn_header_brace_depth = brace_depth;
         }
         if (k == .kw_var or k == .kw_let or k == .kw_const) {
             in_var_decl = true;
@@ -919,6 +949,13 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
         }
 
         if (k == .lparen) {
+            if (st.is_ts and !in_fn_header_paren and isArrowParamList(lx)) {
+                in_fn_header_paren = true;
+                fn_header_paren_depth = paren_depth;
+                fn_header_brace_depth = brace_depth;
+            } else if (st.is_ts and in_fn_header_paren and isArrowParamList(lx)) {
+                return false;
+            }
             paren_depth += 1;
         } else if (k == .rparen) {
             if (paren_depth == 0) return false;
@@ -928,6 +965,9 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
                 const colon = lx.next();
                 if (colon.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..colon.span.start]);
                 const type_end = skipTypeExpr(&lx, true) orelse return false;
+                if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and lx.peek().kind != .lbrace) {
+                    return false;
+                }
                 copy_start = type_end;
                 prev_kind = .rparen;
                 in_fn_header_paren = false;
@@ -952,7 +992,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
             }
             brace_depth -= 1;
         } else if (k == .question) {
-            if (st.is_ts and in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and lx.peek().kind == .colon) {
+            if (st.is_ts and in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and brace_depth == fn_header_brace_depth and lx.peek().kind == .colon) {
                 if (tok.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..tok.span.start]);
                 _ = lx.next();
                 const type_end = skipTypeExpr(&lx, true) orelse return false;
@@ -964,7 +1004,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
         } else if (k == .colon) {
             if (ternary_depth > 0) {
                 ternary_depth -= 1;
-            } else if (st.is_ts and in_fn_header_paren and paren_depth == fn_header_paren_depth + 1) {
+            } else if (st.is_ts and in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and brace_depth == fn_header_brace_depth) {
                 if (tok.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..tok.span.start]);
                 const type_end = skipTypeExpr(&lx, true) orelse return false;
                 copy_start = type_end;
@@ -1006,9 +1046,10 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
             }
         }
 
-        if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and k == .ident and lx.peek().kind == .lparen) {
+        if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and (k == .ident or k == .kw_get or k == .kw_set) and lx.peek().kind == .lparen) {
             in_fn_header_paren = true;
             fn_header_paren_depth = paren_depth;
+            fn_header_brace_depth = brace_depth;
         }
 
         prev_kind = k;

@@ -170,3 +170,77 @@ test "arrow function with return type bails out to AST pipeline" {
         return error.ExpectedFallback;
     }
 }
+
+test "multiline arrow function with typed params and defaults strips annotations" {
+    const alloc = testing.allocator;
+    const src =
+        \\export function makeFn(cfg = {}) {
+        \\  const ctx = init(cfg)
+        \\
+        \\  const run = (
+        \\    a: Kind,
+        \\    b: string,
+        \\    c: Record<string, unknown> = {}
+        \\  ) => {
+        \\    return { a, b, c, ctx }
+        \\  }
+        \\}
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expectEqualStrings(
+        \\export function makeFn(cfg = {}) {
+        \\  const ctx = init(cfg)
+        \\
+        \\  const run = (
+        \\    a,
+        \\    b,
+        \\    c = {}
+        \\  ) => {
+        \\    return { a, b, c, ctx }
+        \\  }
+        \\}
+    , out);
+}
+
+test "single-line arrow function strips typed and optional params while keeping default object keys" {
+    const alloc = testing.allocator;
+    const src = "const fn = (a: string, b?: number, opts: Options = { x: 1 }) => ({ a, b, opts })";
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expectEqualStrings(
+        "const fn = (a, b, opts = { x: 1 }) => ({ a, b, opts })",
+        out,
+    );
+}
+
+test "class methods named set and get with return types strip annotations in fast path" {
+    const alloc = testing.allocator;
+    const src =
+        \\class MapLike {
+        \\  set(k: string, v: unknown): this {
+        \\    return this
+        \\  }
+        \\  get(k: string): unknown {
+        \\    return k
+        \\  }
+        \\  get size(): number {
+        \\    return 0
+        \\  }
+        \\  set size(v: number) {}
+        \\}
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expect(std.mem.indexOf(u8, out, ": string") == null);
+    try testing.expect(std.mem.indexOf(u8, out, ": unknown") == null);
+    try testing.expect(std.mem.indexOf(u8, out, ": this") == null);
+    try testing.expect(std.mem.indexOf(u8, out, ": number") == null);
+    try testing.expect(std.mem.indexOf(u8, out, "set(k, v)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "get(k)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "get size()") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "set size(v)") != null);
+}

@@ -106,4 +106,58 @@ describe('transformer', () => {
     expect(result.code).toMatch(/await \(cachedDocumentPromise \?\?= getOpenAPIDocument\(state\)\)/)
     expect(() => new vm.Script(result.code)).not.toThrow()
   })
+
+  it('strips types in multiline arrow functions with defaults', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    const source = [
+      'function makeHandler(cfg = {}) {',
+      '  const ctx = init(cfg)',
+      '',
+      '  const handle = (',
+      '    a: Kind,',
+      '    b: string,',
+      '    c: Extra = {}',
+      '  ) => {',
+      '    return { a, b, c, ctx }',
+      '  }',
+      '  return handle',
+      '}',
+    ].join('\n')
+    const result = transformer.process(source, 'handler.ts')
+    expect(result.code).not.toMatch(/: Kind/)
+    expect(result.code).not.toMatch(/: string/)
+    expect(result.code).not.toMatch(/: Extra/)
+    expect(result.code).toMatch(/c\s*=\s*\{\}/)
+    expect(() => new vm.Script(result.code)).not.toThrow()
+  })
+
+  it('handles class methods named set and get with return types and accessors', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    const source = [
+      'class Box {',
+      '  _val = 0',
+      "  set(k: 'mode', v: boolean): this",
+      '  set(k: string, v: unknown): this {',
+      '    return this',
+      '  }',
+      "  get(k: 'mode'): boolean",
+      '  get(k: string): unknown {',
+      '    return k',
+      '  }',
+      '  get val(): number {',
+      '    return this._val',
+      '  }',
+      '  set val(v: number) {',
+      '    this._val = v',
+      '  }',
+      '}',
+    ].join('\n')
+    const result = transformer.process(source, 'box.ts')
+    expect(result.code).not.toMatch(/: this/)
+    expect(result.code).not.toMatch(/: unknown/)
+    expect(result.code).not.toMatch(/: number/)
+    expect(result.code).not.toMatch(/: string/)
+    expect(result.code).not.toMatch(/: boolean/)
+    expect(() => new vm.Script(result.code)).not.toThrow()
+  })
 })
