@@ -1,0 +1,172 @@
+//! Tests for src/core/fast_strip.zig
+const std = @import("std");
+const testing = std.testing;
+
+const fast_strip = @import("core").fast_strip;
+
+test "poller: let with generic ReturnType union without semicolon followed by return function" {
+    const alloc = testing.allocator;
+    const src =
+        \\export function createPoller<TParams extends unknown[]>(
+        \\  task: (...params: TParams) => void,
+        \\  intervalMs: number
+        \\): (...params: TParams) => void {
+        \\  let handle: ReturnType<typeof setInterval> | undefined
+        \\
+        \\  return function (...params: TParams) {
+        \\    if (handle) clearInterval(handle)
+        \\    handle = setInterval(() => task(...params), intervalMs)
+        \\  }
+        \\}
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expectEqualStrings(
+        \\export function createPoller(
+        \\  task,
+        \\  intervalMs
+        \\) {
+        \\  let handle
+        \\
+        \\  return function (...params) {
+        \\    if (handle) clearInterval(handle)
+        \\    handle = setInterval(() => task(...params), intervalMs)
+        \\  }
+        \\}
+    , out);
+}
+
+test "ASI: let/const/var union with undefined followed by return" {
+    const alloc = testing.allocator;
+    const cases = [_]struct { input: []const u8, expected: []const u8 }{
+        .{
+            .input =
+            \\export function f() {
+            \\  let x: string | undefined
+            \\  return x
+            \\}
+            ,
+            .expected =
+            \\export function f() {
+            \\  let x
+            \\  return x
+            \\}
+            ,
+        },
+        .{
+            .input =
+            \\export function f() {
+            \\  const x: string | undefined = undefined
+            \\  return x
+            \\}
+            ,
+            .expected =
+            \\export function f() {
+            \\  const x = undefined
+            \\  return x
+            \\}
+            ,
+        },
+        .{
+            .input =
+            \\export function f() {
+            \\  var x: number | undefined
+            \\  return x
+            \\}
+            ,
+            .expected =
+            \\export function f() {
+            \\  var x
+            \\  return x
+            \\}
+            ,
+        },
+    };
+
+    for (cases) |c| {
+        const out = (try fast_strip.tryFastTsStrip(c.input, alloc)) orelse return error.ExpectedFastPath;
+        defer alloc.free(out);
+        try testing.expectEqualStrings(c.expected, out);
+    }
+}
+
+test "ASI: let type annotation resets in_var_decl before returned object literal" {
+    const alloc = testing.allocator;
+    const src =
+        \\export function f() {
+        \\  let x: number
+        \\  return { a: 1, b: x }
+        \\}
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expectEqualStrings(
+        \\export function f() {
+        \\  let x
+        \\  return { a: 1, b: x }
+        \\}
+    , out);
+}
+
+test "ASI: multiline union type followed by return" {
+    const alloc = testing.allocator;
+    const src =
+        \\export function f() {
+        \\  let x:
+        \\    | string
+        \\    | number
+        \\    | undefined
+        \\
+        \\  return function () { return x }
+        \\}
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expectEqualStrings(
+        \\export function f() {
+        \\  let x
+        \\
+        \\  return function () { return x }
+        \\}
+    , out);
+}
+
+test "ternary with parenthesized consequent keeps colon branch" {
+    const alloc = testing.allocator;
+    const src = "export const x = cond ? (a + b) : c;";
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+    try testing.expectEqualStrings(src, out);
+}
+
+test "type alias without semicolon does not swallow next statement" {
+    const alloc = testing.allocator;
+    const src =
+        \\type Foo = string | undefined
+        \\export const x: Foo = "hi"
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+    try testing.expectEqualStrings("\nexport const x = \"hi\"", out);
+}
+
+test "labeled statement at top level is preserved" {
+    const alloc = testing.allocator;
+    const src = "loop: while (true) { break loop; }";
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+    try testing.expectEqualStrings(src, out);
+}
+
+test "arrow function with return type bails out to AST pipeline" {
+    const alloc = testing.allocator;
+    const src = "export const f = (x: number): string => x.toString();";
+    const out = try fast_strip.tryFastTsStrip(src, alloc);
+    if (out) |buf| {
+        alloc.free(buf);
+        return error.ExpectedFallback;
+    }
+}

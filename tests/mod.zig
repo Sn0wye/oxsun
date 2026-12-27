@@ -9,6 +9,7 @@ test {
     // unit: core
     _ = @import("unit/core/cache_test.zig");
     _ = @import("unit/core/checker_test.zig");
+    _ = @import("unit/core/fast_strip_test.zig");
     // unit: resolver
     _ = @import("unit/resolver/aliases_test.zig");
     _ = @import("unit/resolver/paths_test.zig");

@@ -60,24 +60,67 @@ fn skipGenericArgs(lx: *Lexer) bool {
     return true;
 }
 
-/// Skip a TypeScript type expression starting at the first token AFTER `:`, `as`, or `satisfies`.
-/// Leaves `lx` positioned right before the terminating token (`,`, `)`, `=`, `;`, `{`, `}`, `]`, or newline-ASI).
-fn skipTypeExpr(lx: *Lexer, stop_at_lbrace: bool) bool {
+fn isTypeContinueAfter(k: TokenKind) bool {
+    return switch (k) {
+        .pipe,
+        .amp,
+        .arrow,
+        .question,
+        .colon,
+        .lt,
+        .comma,
+        .eq,
+        .dot,
+        .question_dot,
+        .kw_extends,
+        .kw_infer,
+        .kw_keyof,
+        .kw_readonly,
+        .kw_typeof,
+        .kw_is,
+        .kw_in,
+        => true,
+        else => false,
+    };
+}
+
+fn isTypeContinueBefore(k: TokenKind) bool {
+    return switch (k) {
+        .pipe,
+        .amp,
+        .arrow,
+        .question,
+        .colon,
+        .kw_extends,
+        .kw_is,
+        => true,
+        else => false,
+    };
+}
+
+fn skipTypeExpr(lx: *Lexer, stop_at_lbrace: bool) ?usize {
     var paren_depth: u32 = 0;
     var bracket_depth: u32 = 0;
     var brace_depth: u32 = 0;
     var angle_depth: u32 = 0;
     var saw_any = false;
+    var prev_end: u32 = 0;
+    var prev_tok_kind: TokenKind = .eof;
     while (true) {
         const tok = lx.peek();
         const k = tok.kind;
-        if (k == .eof or k == .invalid) return saw_any;
+        if (k == .eof or k == .invalid) return if (saw_any) prev_end else null;
 
         if (paren_depth == 0 and bracket_depth == 0 and brace_depth == 0 and angle_depth == 0) {
+            if (saw_any and lexer_mod.token.hasNewlineBetween(lx.src, prev_end, tok.span.start)) {
+                if (!isTypeContinueAfter(prev_tok_kind) and !isTypeContinueBefore(k)) {
+                    return prev_end;
+                }
+            }
             switch (k) {
-                .comma, .rparen, .rbracket, .rbrace, .semicolon, .eq => return saw_any,
+                .comma, .rparen, .rbracket, .rbrace, .semicolon, .eq => return if (saw_any) prev_end else null,
                 .lbrace => {
-                    if (stop_at_lbrace) return saw_any;
+                    if (stop_at_lbrace) return if (saw_any) prev_end else null;
                 },
                 else => {},
             }
@@ -86,17 +129,17 @@ fn skipTypeExpr(lx: *Lexer, stop_at_lbrace: bool) bool {
         switch (k) {
             .lparen => paren_depth += 1,
             .rparen => {
-                if (paren_depth == 0) return saw_any;
+                if (paren_depth == 0) return if (saw_any) prev_end else null;
                 paren_depth -= 1;
             },
             .lbracket => bracket_depth += 1,
             .rbracket => {
-                if (bracket_depth == 0) return saw_any;
+                if (bracket_depth == 0) return if (saw_any) prev_end else null;
                 bracket_depth -= 1;
             },
             .lbrace => brace_depth += 1,
             .rbrace => {
-                if (brace_depth == 0) return saw_any;
+                if (brace_depth == 0) return if (saw_any) prev_end else null;
                 brace_depth -= 1;
             },
             .lt => angle_depth += 1,
@@ -112,7 +155,44 @@ fn skipTypeExpr(lx: *Lexer, stop_at_lbrace: bool) bool {
             else => {},
         }
         saw_any = true;
+        prev_end = tok.span.end;
+        prev_tok_kind = k;
         _ = lx.next();
+    }
+}
+
+fn skipTypeAliasStmt(lx: *Lexer) ?usize {
+    var saw_eq = false;
+    var prev_end: u32 = 0;
+    var prev_tok_kind: TokenKind = .eof;
+    while (true) {
+        const peek_tok = lx.peek();
+        if (peek_tok.kind == .eof or peek_tok.kind == .invalid) return null;
+        if (saw_eq and lexer_mod.token.hasNewlineBetween(lx.src, prev_end, peek_tok.span.start)) {
+            if (!isTypeContinueAfter(prev_tok_kind) and !isTypeContinueBefore(peek_tok.kind)) {
+                return prev_end;
+            }
+        }
+        const nt = lx.next();
+        prev_end = nt.span.end;
+        prev_tok_kind = nt.kind;
+        if (nt.kind == .eq) {
+            saw_eq = true;
+        } else if (nt.kind == .lbrace) {
+            if (!skipBalanced(lx, .lbrace, .rbrace)) return null;
+            prev_end = lx.pos;
+            prev_tok_kind = .rbrace;
+        } else if (nt.kind == .lparen) {
+            if (!skipBalanced(lx, .lparen, .rparen)) return null;
+            prev_end = lx.pos;
+            prev_tok_kind = .rparen;
+        } else if (nt.kind == .lbracket) {
+            if (!skipBalanced(lx, .lbracket, .rbracket)) return null;
+            prev_end = lx.pos;
+            prev_tok_kind = .rbracket;
+        } else if (nt.kind == .semicolon) {
+            return nt.span.end;
+        }
     }
 }
 
@@ -155,7 +235,7 @@ pub fn tryFastJs(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
 /// Returns null on any unsupported/ambiguous construct so caller falls back to full AST pipeline.
 pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
     var out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(alloc);
+    defer out.deinit(alloc);
     try out.ensureTotalCapacity(alloc, src.len);
 
     var lx = Lexer.init(src);
@@ -176,7 +256,6 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
         const k = tok.kind;
         if (k == .eof) break;
 
-        // Bail out cleanly on constructs handled by the full AST pipeline.
         switch (k) {
             .invalid, .at, .kw_import, .kw_enum, .kw_namespace, .kw_module, .kw_using, .kw_declare, .kw_implements, .kw_as, .kw_satisfies, .kw_async, .kw_await, .kw_abstract, .private_name => return null,
             .kw_extends => {
@@ -186,14 +265,12 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             else => {},
         }
 
-        // `export interface ...` / `export type ...`
         if (k == .kw_export) {
             const pk = lx.peek().kind;
             if (pk == .kw_interface or pk == .kw_type) {
                 if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
                 const next_tok = lx.next();
                 if (next_tok.kind == .kw_interface) {
-                    // interface Name<...> { ... }
                     while (true) {
                         const nt = lx.next();
                         if (nt.kind == .eof or nt.kind == .invalid) return null;
@@ -206,30 +283,15 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
                     prev_kind = .semicolon;
                     continue;
                 } else {
-                    // type Name = ...;
-                    // Bail on `export type { ... }` or `export type *`
                     if (lx.peek().kind == .lbrace or lx.peek().kind == .star) return null;
-                    while (true) {
-                        const nt = lx.next();
-                        if (nt.kind == .eof or nt.kind == .invalid) return null;
-                        if (nt.kind == .lbrace) {
-                            if (!skipBalanced(&lx, .lbrace, .rbrace)) return null;
-                        } else if (nt.kind == .lparen) {
-                            if (!skipBalanced(&lx, .lparen, .rparen)) return null;
-                        } else if (nt.kind == .lbracket) {
-                            if (!skipBalanced(&lx, .lbracket, .rbracket)) return null;
-                        } else if (nt.kind == .semicolon) {
-                            break;
-                        }
-                    }
-                    copy_start = lx.pos;
+                    const end_pos = skipTypeAliasStmt(&lx) orelse return null;
+                    copy_start = end_pos;
                     prev_kind = .semicolon;
                     continue;
                 }
             }
         }
 
-        // Top-level/block `interface Name { ... }` or `type Name = ...;`
         if ((k == .kw_interface or k == .kw_type) and (prev_kind == .eof or prev_kind == .semicolon or prev_kind == .rbrace or prev_kind == .lbrace)) {
             if (k == .kw_interface) {
                 if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
@@ -247,34 +309,20 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             }
             if (lx.peek().kind == .ident) {
                 var probe = lx;
-                _ = probe.next(); // name
+                _ = probe.next();
                 const after_name = probe.peek().kind;
                 if (after_name == .eq or after_name == .lt) {
                     if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
-                    while (true) {
-                        const nt = lx.next();
-                        if (nt.kind == .eof or nt.kind == .invalid) return null;
-                        if (nt.kind == .lbrace) {
-                            if (!skipBalanced(&lx, .lbrace, .rbrace)) return null;
-                        } else if (nt.kind == .lparen) {
-                            if (!skipBalanced(&lx, .lparen, .rparen)) return null;
-                        } else if (nt.kind == .lbracket) {
-                            if (!skipBalanced(&lx, .lbracket, .rbracket)) return null;
-                        } else if (nt.kind == .semicolon) {
-                            break;
-                        }
-                    }
-                    copy_start = lx.pos;
+                    const end_pos = skipTypeAliasStmt(&lx) orelse return null;
+                    copy_start = end_pos;
                     prev_kind = .semicolon;
                     continue;
                 }
             }
         }
 
-        // `import type ...` — bail to AST pipeline
         if (k == .kw_import and lx.peek().kind == .kw_type) return null;
 
-        // Track class bodies
         if (k == .kw_class) {
             const nk = lx.peek().kind;
             if (nk != .ident and nk != .lbrace and nk != .kw_extends and nk != .kw_implements) return null;
@@ -286,7 +334,7 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
         }
         if (k == .kw_var or k == .kw_let or k == .kw_const) {
             in_var_decl = true;
-        } else if (k == .eq or k == .semicolon) {
+        } else if (k == .eq or k == .semicolon or k == .kw_return or k == .kw_if or k == .kw_for or k == .kw_while or k == .kw_switch or k == .kw_try or k == .kw_throw or k == .kw_break or k == .kw_continue) {
             in_var_decl = false;
         }
 
@@ -295,12 +343,12 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
         } else if (k == .rparen) {
             if (paren_depth == 0) return null;
             paren_depth -= 1;
-            // Function/method return type: `): ReturnType {`
-            if (lx.peek().kind == .colon) {
+            if (ternary_depth == 0 and lx.peek().kind == .colon) {
+                if (!in_fn_header_paren) return null;
                 const colon = lx.next();
                 if (colon.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..colon.span.start]);
-                if (!skipTypeExpr(&lx, true)) return null;
-                copy_start = currentOffset(&lx);
+                const type_end = skipTypeExpr(&lx, true) orelse return null;
+                copy_start = type_end;
                 prev_kind = .rparen;
                 in_fn_header_paren = false;
                 continue;
@@ -324,12 +372,11 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             }
             brace_depth -= 1;
         } else if (k == .question) {
-            // Optional param `(x?: T)` vs ternary `cond ? a : b`
             if (in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and lx.peek().kind == .colon) {
                 if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
-                _ = lx.next(); // :
-                if (!skipTypeExpr(&lx, true)) return null;
-                copy_start = currentOffset(&lx);
+                _ = lx.next();
+                const type_end = skipTypeExpr(&lx, true) orelse return null;
+                copy_start = type_end;
                 prev_kind = .ident;
                 continue;
             }
@@ -338,23 +385,23 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             if (ternary_depth > 0) {
                 ternary_depth -= 1;
             } else if (in_fn_header_paren and paren_depth == fn_header_paren_depth + 1) {
-                // Parameter type annotation `(x: T)`
                 if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
-                if (!skipTypeExpr(&lx, true)) return null;
-                copy_start = currentOffset(&lx);
+                const type_end = skipTypeExpr(&lx, true) orelse return null;
+                copy_start = type_end;
                 prev_kind = .ident;
                 continue;
-            } else if (prev_kind == .ident and (in_var_decl or brace_depth == 0 or (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth))) {
-                // Variable or class field type annotation: `const x: T = ...;`
+            } else if (prev_kind == .ident and (in_var_decl or (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth))) {
                 if (tok.span.start > copy_start) try out.appendSlice(alloc, src[copy_start..tok.span.start]);
-                if (!skipTypeExpr(&lx, true)) return null;
-                copy_start = currentOffset(&lx);
+                const type_end = skipTypeExpr(&lx, true) orelse return null;
+                copy_start = type_end;
+                if (in_var_decl and lx.peek().kind != .comma) {
+                    in_var_decl = false;
+                }
                 prev_kind = .ident;
                 continue;
             }
         }
 
-        // Class member modifiers: `private readonly store = ...`
         if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and
             (k == .kw_readonly or k == .kw_override or k == .kw_abstract or (k == .ident and isMemberModifier(tok.raw))))
         {
@@ -366,7 +413,6 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             }
         }
 
-        // Generic type args on `new Map<K, V>()` or `foo<T>()`
         if (k == .lt and (prev_kind == .ident or prev_kind == .kw_class or prev_kind == .kw_function)) {
             var probe = lx;
             if (skipGenericArgs(&probe)) {
@@ -380,7 +426,6 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             }
         }
 
-        // Method header detection inside class body: `public upsert(...)`
         if (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth and k == .ident and lx.peek().kind == .lparen) {
             in_fn_header_paren = true;
             fn_header_paren_depth = paren_depth;
@@ -530,12 +575,10 @@ fn scanBraceSlice(src: []const u8, i: *usize) ?[]const u8 {
 }
 
 fn emitJsxChildExpr(st: *JsxState, expr_src: []const u8, out: *std.ArrayListUnmanaged(u8)) anyerror!bool {
-    // Fast-path: no `<` means definitely no nested JSX inside `{expr}`.
     if (std.mem.indexOfScalar(u8, expr_src, '<') == null) {
         try out.appendSlice(st.alloc, expr_src);
         return true;
     }
-    // Lower nested JSX inside `{expr}` using the same single-pass scanner.
     var sub_state = JsxState{
         .src = expr_src,
         .alloc = st.alloc,
@@ -554,14 +597,14 @@ fn emitJsxChildExpr(st: *JsxState, expr_src: []const u8, out: *std.ArrayListUnma
 
 fn emitJsxElement(st: *JsxState, src: []const u8, i: *usize, out: *std.ArrayListUnmanaged(u8)) anyerror!bool {
     if (i.* >= src.len or src[i.*] != '<') return false;
-    i.* += 1; // <
+    i.* += 1;
 
     var is_fragment = false;
     var tag_name: []const u8 = "";
     if (i.* < src.len and src[i.*] == '>') {
         is_fragment = true;
         st.used_fragment = true;
-        i.* += 1; // >
+        i.* += 1;
     } else {
         tag_name = readJsxNameSlice(src, i);
         if (tag_name.len == 0) return false;
@@ -574,7 +617,6 @@ fn emitJsxElement(st: *JsxState, src: []const u8, i: *usize, out: *std.ArrayList
     var self_closing = false;
 
     if (!is_fragment) {
-        // Optional TS generic args on JSX component tag `<Foo<T> />`
         skipWsIdx(src, i);
         if (st.is_ts and i.* < src.len and src[i.*] == '<') return false;
 
@@ -590,7 +632,7 @@ fn emitJsxElement(st: *JsxState, src: []const u8, i: *usize, out: *std.ArrayList
                 i.* += 2;
                 break;
             }
-            if (src[i.*] == '{') return false; // spread attr {...props} -> fallback
+            if (src[i.*] == '{') return false;
 
             const attr_name = readJsxNameSlice(src, i);
             if (attr_name.len == 0) return false;
@@ -648,7 +690,6 @@ fn emitJsxElement(st: *JsxState, src: []const u8, i: *usize, out: *std.ArrayList
         }
     }
 
-    // Collect children into a small scratch buffer so we know if count > 1 (`_jsxs` vs `_jsx`).
     var children_bufs: [16][]u8 = undefined;
     var extra_children = std.ArrayListUnmanaged([]u8).empty;
     var child_count: usize = 0;
@@ -686,7 +727,6 @@ fn emitJsxElement(st: *JsxState, src: []const u8, i: *usize, out: *std.ArrayList
                 const expr_src = scanBraceSlice(src, i) orelse return false;
                 const trimmed = std.mem.trim(u8, expr_src, " \t\n\r");
                 if (trimmed.len == 0) continue;
-                // Skip JSX comments `{/* ... */}`
                 if (trimmed.len >= 4 and trimmed[0] == '/' and trimmed[1] == '*' and trimmed[trimmed.len - 2] == '*' and trimmed[trimmed.len - 1] == '/') continue;
                 var cbuf = std.ArrayListUnmanaged(u8).empty;
                 errdefer cbuf.deinit(st.alloc);
@@ -795,7 +835,6 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
             else => {},
         }
 
-        // JSX element / fragment in expression position.
         if (k == .lt and canStartJsxAfter(prev_kind) and isJsxTagStart(src, tok.span.start)) {
             if (tok.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..tok.span.start]);
             var i: usize = tok.span.start;
@@ -808,7 +847,6 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
             continue;
         }
 
-        // `export interface ...` / `export type ...`
         if (st.is_ts and k == .kw_export) {
             const pk = lx.peek().kind;
             if (pk == .kw_interface or pk == .kw_type) {
@@ -828,20 +866,8 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
                     continue;
                 } else {
                     if (lx.peek().kind == .lbrace or lx.peek().kind == .star) return false;
-                    while (true) {
-                        const nt = lx.next();
-                        if (nt.kind == .eof or nt.kind == .invalid) return false;
-                        if (nt.kind == .lbrace) {
-                            if (!skipBalanced(&lx, .lbrace, .rbrace)) return false;
-                        } else if (nt.kind == .lparen) {
-                            if (!skipBalanced(&lx, .lparen, .rparen)) return false;
-                        } else if (nt.kind == .lbracket) {
-                            if (!skipBalanced(&lx, .lbracket, .rbracket)) return false;
-                        } else if (nt.kind == .semicolon) {
-                            break;
-                        }
-                    }
-                    copy_start = currentOffset(&lx);
+                    const end_pos = skipTypeAliasStmt(&lx) orelse return false;
+                    copy_start = end_pos;
                     prev_kind = .semicolon;
                     continue;
                 }
@@ -869,20 +895,8 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
                 const after_name = probe.peek().kind;
                 if (after_name == .eq or after_name == .lt) {
                     if (tok.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..tok.span.start]);
-                    while (true) {
-                        const nt = lx.next();
-                        if (nt.kind == .eof or nt.kind == .invalid) return false;
-                        if (nt.kind == .lbrace) {
-                            if (!skipBalanced(&lx, .lbrace, .rbrace)) return false;
-                        } else if (nt.kind == .lparen) {
-                            if (!skipBalanced(&lx, .lparen, .rparen)) return false;
-                        } else if (nt.kind == .lbracket) {
-                            if (!skipBalanced(&lx, .lbracket, .rbracket)) return false;
-                        } else if (nt.kind == .semicolon) {
-                            break;
-                        }
-                    }
-                    copy_start = currentOffset(&lx);
+                    const end_pos = skipTypeAliasStmt(&lx) orelse return false;
+                    copy_start = end_pos;
                     prev_kind = .semicolon;
                     continue;
                 }
@@ -900,7 +914,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
         }
         if (k == .kw_var or k == .kw_let or k == .kw_const) {
             in_var_decl = true;
-        } else if (k == .eq or k == .semicolon) {
+        } else if (k == .eq or k == .semicolon or k == .kw_return or k == .kw_if or k == .kw_for or k == .kw_while or k == .kw_switch or k == .kw_try or k == .kw_throw or k == .kw_break or k == .kw_continue) {
             in_var_decl = false;
         }
 
@@ -909,11 +923,12 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
         } else if (k == .rparen) {
             if (paren_depth == 0) return false;
             paren_depth -= 1;
-            if (st.is_ts and lx.peek().kind == .colon) {
+            if (st.is_ts and ternary_depth == 0 and lx.peek().kind == .colon) {
+                if (!in_fn_header_paren) return false;
                 const colon = lx.next();
                 if (colon.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..colon.span.start]);
-                if (!skipTypeExpr(&lx, true)) return false;
-                copy_start = currentOffset(&lx);
+                const type_end = skipTypeExpr(&lx, true) orelse return false;
+                copy_start = type_end;
                 prev_kind = .rparen;
                 in_fn_header_paren = false;
                 continue;
@@ -940,8 +955,8 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
             if (st.is_ts and in_fn_header_paren and paren_depth == fn_header_paren_depth + 1 and lx.peek().kind == .colon) {
                 if (tok.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..tok.span.start]);
                 _ = lx.next();
-                if (!skipTypeExpr(&lx, true)) return false;
-                copy_start = currentOffset(&lx);
+                const type_end = skipTypeExpr(&lx, true) orelse return false;
+                copy_start = type_end;
                 prev_kind = .ident;
                 continue;
             }
@@ -951,14 +966,17 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
                 ternary_depth -= 1;
             } else if (st.is_ts and in_fn_header_paren and paren_depth == fn_header_paren_depth + 1) {
                 if (tok.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..tok.span.start]);
-                if (!skipTypeExpr(&lx, true)) return false;
-                copy_start = currentOffset(&lx);
+                const type_end = skipTypeExpr(&lx, true) orelse return false;
+                copy_start = type_end;
                 prev_kind = .ident;
                 continue;
-            } else if (st.is_ts and prev_kind == .ident and (in_var_decl or brace_depth == 0 or (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth))) {
+            } else if (st.is_ts and prev_kind == .ident and (in_var_decl or (class_depth > 0 and in_class_brace[class_depth - 1] == brace_depth))) {
                 if (tok.span.start > copy_start) try out.appendSlice(st.alloc, src[copy_start..tok.span.start]);
-                if (!skipTypeExpr(&lx, true)) return false;
-                copy_start = currentOffset(&lx);
+                const type_end = skipTypeExpr(&lx, true) orelse return false;
+                copy_start = type_end;
+                if (in_var_decl and lx.peek().kind != .comma) {
+                    in_var_decl = false;
+                }
                 prev_kind = .ident;
                 continue;
             }
