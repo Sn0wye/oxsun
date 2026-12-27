@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { JestTransformOptions } from './types.js'
 
-export const TRANSFORMER_VERSION = '0.5.0'
+export const TRANSFORMER_VERSION = '0.6.0'
 
 export function stableHash(value: unknown): string {
   return createHash('sha1').update(JSON.stringify(value) ?? '').digest('hex')
