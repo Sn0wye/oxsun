@@ -1721,13 +1721,21 @@ pub const Checker = struct {
                     const t = lx.next();
                     switch (t.kind) {
                         .lparen => paren_depth += 1,
-                        .rparen => if (paren_depth > 0) { paren_depth -= 1; },
+                        .rparen => if (paren_depth > 0) {
+                            paren_depth -= 1;
+                        },
                         .lt => angle_depth += 1,
-                        .gt => if (angle_depth > 0) { angle_depth -= 1; },
+                        .gt => if (angle_depth > 0) {
+                            angle_depth -= 1;
+                        },
                         .lbracket => bracket_depth += 1,
-                        .rbracket => if (bracket_depth > 0) { bracket_depth -= 1; },
+                        .rbracket => if (bracket_depth > 0) {
+                            bracket_depth -= 1;
+                        },
                         .lbrace => brace_depth += 1,
-                        .rbrace => if (brace_depth > 0) { brace_depth -= 1; },
+                        .rbrace => if (brace_depth > 0) {
+                            brace_depth -= 1;
+                        },
                         else => {},
                     }
                 }

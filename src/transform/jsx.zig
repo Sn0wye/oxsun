@@ -253,8 +253,7 @@ fn buildProps(
             }
         }
         const uw = try unwrapped.toOwnedSlice(alloc);
-        if (uw.len == 0) {
-        } else {
+        if (uw.len == 0) {} else {
             const children_val = if (uw.len == 1)
                 uw[0]
             else blk: {
@@ -333,7 +332,7 @@ fn injectJsxRuntimeImport(
     needs_fragment: bool,
     names: JsxNames,
 ) !void {
-    const span = lexer.token.Span{ .start = 0, .end = 0};
+    const span = lexer.token.Span{ .start = 0, .end = 0 };
 
     var specifiers = std.ArrayListUnmanaged(ast.ImportSpecifier).empty;
 

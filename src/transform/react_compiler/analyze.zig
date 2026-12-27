@@ -470,7 +470,7 @@ fn memberPathKey(arena: *const ast.Arena, alloc: std.mem.Allocator, id: NodeId) 
 
 fn isMutatingMethod(name: []const u8) bool {
     const methods = [_][]const u8{
-        "push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin",
+        "push", "pop", "shift",  "unshift", "splice", "sort", "reverse", "fill", "copyWithin",
         "set",  "add", "delete", "clear",
     };
     for (methods) |m| if (std.mem.eql(u8, name, m)) return true;
@@ -505,13 +505,12 @@ fn isImpureGlobal(name: []const u8) bool {
 
 fn isPureMethod(name: []const u8) bool {
     const good = [_][]const u8{
-        "map",     "filter",      "reduce",   "reduceRight", "slice",   "concat",
-        "join",    "flat",        "flatMap",  "find",        "findIndex", "some",
-        "every",   "includes",    "indexOf",  "lastIndexOf", "toUpperCase", "toLowerCase",
-        "trim",    "trimStart",   "trimEnd",  "split",       "replace", "replaceAll",
-        "keys",    "values",      "entries",  "fromEntries", "stringify",
-        "min",     "max",         "abs",      "floor",       "ceil",    "round",
-        "isArray",
+        "map",   "filter",    "reduce",  "reduceRight", "slice",       "concat",
+        "join",  "flat",      "flatMap", "find",        "findIndex",   "some",
+        "every", "includes",  "indexOf", "lastIndexOf", "toUpperCase", "toLowerCase",
+        "trim",  "trimStart", "trimEnd", "split",       "replace",     "replaceAll",
+        "keys",  "values",    "entries", "fromEntries", "stringify",   "min",
+        "max",   "abs",       "floor",   "ceil",        "round",       "isArray",
     };
     for (good) |g| if (std.mem.eql(u8, name, g)) return true;
     return false;

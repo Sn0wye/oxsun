@@ -381,8 +381,7 @@ pub const DeclarationGen = struct {
             if (d.type_ann) |typ| {
                 try self.w(": ");
                 try self.genType(typ);
-            } else if (v.kind == .@"const" and d.init != null and try self.genConstLiteralInitializer(d.init.?)) {
-            } else {
+            } else if (v.kind == .@"const" and d.init != null and try self.genConstLiteralInitializer(d.init.?)) {} else {
                 try self.w(": ");
                 if (d.init) |init_id| {
                     try self.genInferredTypeFromInitializer(init_id);

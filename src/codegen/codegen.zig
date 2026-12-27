@@ -1649,8 +1649,7 @@ pub const Codegen = struct {
                 if (raw.len >= 3) raw[1 .. raw.len - 2] else ""
             else if (i == t.quasis.len - 1)
                 if (raw.len >= 2) raw[1 .. raw.len - 1] else ""
-            else
-                if (raw.len >= 3) raw[1 .. raw.len - 2] else "";
+            else if (raw.len >= 3) raw[1 .. raw.len - 2] else "";
             try self.w(inner);
             if (i < t.exprs.len) {
                 try self.w("${");

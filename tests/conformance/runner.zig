@@ -712,16 +712,17 @@ fn writeReportJson(io: std.Io, alloc: std.mem.Allocator, path: []const u8, repor
     defer out.deinit(alloc);
 
     try out.appendSlice(alloc, "{\n  \"total\": {");
-    const total_json = try std.fmt.allocPrint(alloc,
+    const total_json = try std.fmt.allocPrint(
+        alloc,
         "\"files\":{d},\"lex_passed\":{d},\"lex_failed\":{d},\"parse_passed\":{d},\"parse_failed\":{d}," ++
-        "\"true_pos\":{d},\"true_neg\":{d},\"false_pos\":{d},\"false_neg\":{d}," ++
-        "\"unknown_pass\":{d},\"unknown_fail\":{d},\"transpile_passed\":{d},\"transpile_failed\":{d}," ++
-        "\"oom_capped\":{d},\"budget_hit\":{d},\"invalid_tokens\":{d},\"crashes\":{d},\"bytes\":{d},\"elapsed_ms\":{d}",
+            "\"true_pos\":{d},\"true_neg\":{d},\"false_pos\":{d},\"false_neg\":{d}," ++
+            "\"unknown_pass\":{d},\"unknown_fail\":{d},\"transpile_passed\":{d},\"transpile_failed\":{d}," ++
+            "\"oom_capped\":{d},\"budget_hit\":{d},\"invalid_tokens\":{d},\"crashes\":{d},\"bytes\":{d},\"elapsed_ms\":{d}",
         .{
-            total.files, total.lex_passed, total.lex_failed, total.parse_passed, total.parse_failed,
-            total.true_pos, total.true_neg, total.false_pos, total.false_neg,
-            total.unknown_pass, total.unknown_fail, total.transpile_passed, total.transpile_failed,
-            total.oom_capped, total.budget_hit, total.invalid_tokens, total.crashes, total.bytes, total_ms,
+            total.files,          total.lex_passed,       total.lex_failed,       total.parse_passed, total.parse_failed,
+            total.true_pos,       total.true_neg,         total.false_pos,        total.false_neg,    total.unknown_pass,
+            total.unknown_fail,   total.transpile_passed, total.transpile_failed, total.oom_capped,   total.budget_hit,
+            total.invalid_tokens, total.crashes,          total.bytes,            total_ms,
         },
     );
     defer alloc.free(total_json);
@@ -733,16 +734,17 @@ fn writeReportJson(io: std.Io, alloc: std.mem.Allocator, path: []const u8, repor
         try out.appendSlice(alloc, "    {\"name\":");
         try writeJsonString(&out, alloc, r.name);
         const s = r.stats;
-        const body = try std.fmt.allocPrint(alloc,
+        const body = try std.fmt.allocPrint(
+            alloc,
             ",\"files\":{d},\"lex_passed\":{d},\"lex_failed\":{d},\"parse_passed\":{d},\"parse_failed\":{d}," ++
-            "\"true_pos\":{d},\"true_neg\":{d},\"false_pos\":{d},\"false_neg\":{d}," ++
-            "\"unknown_pass\":{d},\"unknown_fail\":{d},\"transpile_passed\":{d},\"transpile_failed\":{d}," ++
-            "\"oom_capped\":{d},\"budget_hit\":{d},\"invalid_tokens\":{d},\"crashes\":{d},\"bytes\":{d},\"elapsed_ms\":{d}",
+                "\"true_pos\":{d},\"true_neg\":{d},\"false_pos\":{d},\"false_neg\":{d}," ++
+                "\"unknown_pass\":{d},\"unknown_fail\":{d},\"transpile_passed\":{d},\"transpile_failed\":{d}," ++
+                "\"oom_capped\":{d},\"budget_hit\":{d},\"invalid_tokens\":{d},\"crashes\":{d},\"bytes\":{d},\"elapsed_ms\":{d}",
             .{
-                s.files, s.lex_passed, s.lex_failed, s.parse_passed, s.parse_failed,
-                s.true_pos, s.true_neg, s.false_pos, s.false_neg,
-                s.unknown_pass, s.unknown_fail, s.transpile_passed, s.transpile_failed,
-                s.oom_capped, s.budget_hit, s.invalid_tokens, s.crashes, s.bytes, r.elapsed_ms,
+                s.files,          s.lex_passed,       s.lex_failed,       s.parse_passed, s.parse_failed,
+                s.true_pos,       s.true_neg,         s.false_pos,        s.false_neg,    s.unknown_pass,
+                s.unknown_fail,   s.transpile_passed, s.transpile_failed, s.oom_capped,   s.budget_hit,
+                s.invalid_tokens, s.crashes,          s.bytes,            r.elapsed_ms,
             },
         );
         defer alloc.free(body);
@@ -855,12 +857,11 @@ fn runSuite(
             "[tp={d} tn={d} fp={d} fn={d} unk_ok={d} unk_fail={d}] " ++
             "transpile_ok={d} transpile_fail={d} oom={d} budget={d} time={d}ms\n",
         .{
-            name, combined.files, combined.lex_passed, combined.lex_failed,
-            combined.parse_passed, combined.parse_failed,
-            combined.true_pos, combined.true_neg, combined.false_pos, combined.false_neg,
-            combined.unknown_pass, combined.unknown_fail,
-            combined.transpile_passed, combined.transpile_failed,
-            combined.oom_capped, combined.budget_hit, elapsed_ms,
+            name,                      combined.files,            combined.lex_passed,   combined.lex_failed,
+            combined.parse_passed,     combined.parse_failed,     combined.true_pos,     combined.true_neg,
+            combined.false_pos,        combined.false_neg,        combined.unknown_pass, combined.unknown_fail,
+            combined.transpile_passed, combined.transpile_failed, combined.oom_capped,   combined.budget_hit,
+            elapsed_ms,
         },
     );
 
@@ -932,11 +933,11 @@ pub fn main(init: std.process.Init) !void {
             "[tp={d} tn={d} fp={d} fn={d}] transpile_ok={d} transpile_fail={d} " ++
             "oom={d} budget={d} crashes={d} bytes={d} time={d}ms\n",
         .{
-            @tagName(args.suite), total.files, total.lex_passed, total.lex_failed,
-            total.parse_passed, total.parse_failed,
-            total.true_pos, total.true_neg, total.false_pos, total.false_neg,
-            total.transpile_passed, total.transpile_failed,
-            total.oom_capped, total.budget_hit, total.crashes, total.bytes, total_ms,
+            @tagName(args.suite), total.files,        total.lex_passed,       total.lex_failed,
+            total.parse_passed,   total.parse_failed, total.true_pos,         total.true_neg,
+            total.false_pos,      total.false_neg,    total.transpile_passed, total.transpile_failed,
+            total.oom_capped,     total.budget_hit,   total.crashes,          total.bytes,
+            total_ms,
         },
     );
 

@@ -1025,7 +1025,7 @@ pub const Lexer = struct {
     fn nextInner(self: *Lexer) Token {
         if (self.mode == .jsx) {
             if (self.pos >= self.src.len) {
-                return .{ .kind = .eof, .span = .{ .start = self.pos, .end = self.pos}, .raw = "" };
+                return .{ .kind = .eof, .span = .{ .start = self.pos, .end = self.pos }, .raw = "" };
             }
             const c = self.src[self.pos];
             if (c != '<' and c != '{') {
@@ -1055,7 +1055,7 @@ pub const Lexer = struct {
             if (self.pos >= self.src.len) {
                 return .{
                     .kind = .eof,
-                    .span = .{ .start = self.pos, .end = self.pos},
+                    .span = .{ .start = self.pos, .end = self.pos },
                     .raw = "",
                 };
             }

@@ -424,9 +424,8 @@ pub fn consumeJsxRaw(self: *Parser) []const u8 {
     return raw;
 }
 
-
 pub fn makeJsxRuntimeImport(self: *Parser) anyerror!@import("ast").NodeId {
-    const zero_sp = @import("ast").Span{ .start = 0, .end = 0};
+    const zero_sp = @import("ast").Span{ .start = 0, .end = 0 };
     const base: []const u8 = if (self.opts.jsx_import_source.len > 0) self.opts.jsx_import_source else "react";
     const suffix: []const u8 = if (self.opts.jsx_dev) "/jsx-dev-runtime" else "/jsx-runtime";
     const source_text = try std.fmt.allocPrint(self.alloc, "{s}{s}", .{ base, suffix });
@@ -465,7 +464,6 @@ pub fn transformJsxToAst(self: *Parser, src: []const u8, span: @import("ast").Sp
     var i: usize = 0;
     return self.jsxParseElementNode(src, &i, span);
 }
-
 
 pub fn jsxReadName(self: *Parser, src: []const u8, i: *usize) []const u8 {
     _ = self;
@@ -520,7 +518,6 @@ pub fn jsxFactoryExpr(self: *Parser) []const u8 {
 pub fn jsxFragmentExpr(self: *Parser) []const u8 {
     return if (self.opts.jsx_fragment.len > 0) self.opts.jsx_fragment else "React.Fragment";
 }
-
 
 pub fn jsxParseEmbeddedExpr(self: *Parser, expr_src: []const u8, fallback_span: @import("ast").Span) anyerror!?@import("ast").NodeId {
     const trimmed = std.mem.trim(u8, expr_src, " \t\n\r");
@@ -837,5 +834,3 @@ pub fn jsxParseChildrenNodes(self: *Parser, src: []const u8, i: *usize, span: @i
     }
     return children.toOwnedSlice(self.alloc);
 }
-
-

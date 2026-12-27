@@ -1,4 +1,3 @@
-
 pub const napi_env__ = opaque {};
 pub const napi_env = ?*napi_env__;
 pub const napi_value__ = opaque {};

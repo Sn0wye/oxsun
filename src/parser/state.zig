@@ -331,7 +331,6 @@ pub const Parser = struct {
         }
     }
 
-
     pub const parseStatement = statements.parseStatement;
     pub const parseStatementInner = statements.parseStatementInner;
     pub const parseVarDecl = statements.parseVarDecl;

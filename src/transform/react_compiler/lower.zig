@@ -3,7 +3,7 @@ const ast = @import("ast");
 const analyze = @import("./analyze.zig");
 
 const NodeId = ast.NodeId;
-const ZERO_SPAN = ast.Span{ .start = 0, .end = 0};
+const ZERO_SPAN = ast.Span{ .start = 0, .end = 0 };
 
 const CacheCtx = struct {
     arena: *ast.Arena,
@@ -33,8 +33,7 @@ pub fn transformReact19(
         if (res.used_react_use) uses_react_use = true;
     }
 
-    if (rewriteContextProviders(arena)) {
-    }
+    if (rewriteContextProviders(arena)) {}
 
     if (uses_react_use) {
         try ensureReactUseImport(arena, alloc, program_id);
@@ -725,7 +724,7 @@ fn tryLowerUseContext(arena: *ast.Arena, expr_id: NodeId) !?NodeId {
     const use_callee = try makeIdent(arena, "use", call.span);
     return try arena.pushCallExpr(.{
         .callee = use_callee,
-                .args = call.args,
+        .args = call.args,
         .optional = call.optional,
         .span = call.span,
     });

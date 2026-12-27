@@ -260,7 +260,7 @@ pub fn parseUnaryInner(self: *Parser) anyerror!@import("ast").NodeId {
         const start = self.cur.span.start;
         self.advance();
         const arg = try self.parseUnary();
-        const sp = @import("ast").Span{ .start = start, .end = self.cur.span.start};
+        const sp = @import("ast").Span{ .start = start, .end = self.cur.span.start };
         return try self.arena.push(.{ .unary_expr = .{ .op = ops.toUnaryOp(op), .prefix = true, .argument = arg, .span = sp } });
     }
     if (self.cur.kind == .kw_typeof) {
@@ -729,11 +729,7 @@ pub fn parsePrimary(self: *Parser) anyerror!@import("ast").NodeId {
                 return try self.parseUnary();
             }
             if (!self.opts.typescript and switch (self.cur.kind) {
-                .invalid, .semicolon, .rbrace, .rparen, .rbracket, .colon, .comma, .eof,
-                .kw_else, .kw_catch, .kw_finally, .kw_case, .kw_default, .kw_instanceof,
-                .kw_do, .kw_for, .kw_if, .kw_return, .kw_switch, .kw_throw, .kw_try, .kw_var,
-                .kw_while, .kw_with, .kw_break, .kw_continue, .kw_debugger, .kw_export,
-                .kw_extends, .kw_enum, .kw_const => true,
+                .invalid, .semicolon, .rbrace, .rparen, .rbracket, .colon, .comma, .eof, .kw_else, .kw_catch, .kw_finally, .kw_case, .kw_default, .kw_instanceof, .kw_do, .kw_for, .kw_if, .kw_return, .kw_switch, .kw_throw, .kw_try, .kw_var, .kw_while, .kw_with, .kw_break, .kw_continue, .kw_debugger, .kw_export, .kw_extends, .kw_enum, .kw_const => true,
                 else => false,
             }) {
                 return self.reportError(self.cur.span, "Unexpected token");
@@ -1209,4 +1205,3 @@ pub fn parseArrowBody(self: *Parser) anyerror!@import("ast").NodeId {
     }
     return try self.parseAssign();
 }
-

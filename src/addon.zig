@@ -125,7 +125,7 @@ fn parsePaths(
 
         const is_wildcard = std.mem.indexOfScalar(u8, key.bytes, '*') != null;
         const raw_prefix = if (is_wildcard)
-            key.bytes[0 .. std.mem.indexOfScalar(u8, key.bytes, '*').?]
+            key.bytes[0..std.mem.indexOfScalar(u8, key.bytes, '*').?]
         else
             key.bytes;
         const raw_repl = if (std.mem.indexOfScalar(u8, target.bytes, '*')) |star|

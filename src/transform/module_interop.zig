@@ -178,7 +178,7 @@ pub fn transformEsmInterop(
     }
 
     if (needs_node_interop_helpers) {
-        const zs = Span{ .start = 0, .end = 0};
+        const zs = Span{ .start = 0, .end = 0 };
         var final_body = std.ArrayListUnmanaged(NodeId).empty;
         try final_body.appendSlice(alloc, try buildNodeInteropHelpers(arena, alloc, zs, needs_star_helper));
         try final_body.appendSlice(alloc, new_body.items);
@@ -217,7 +217,7 @@ fn isCommentStmt(arena: *ast.Arena, stmt_id: NodeId) bool {
 }
 
 fn buildUseStrictStmt(arena: *ast.Arena) !NodeId {
-    const zs = Span{ .start = 0, .end = 0};
+    const zs = Span{ .start = 0, .end = 0 };
     return arena.push(.{ .expr_stmt = .{
         .expr = try arena.pushStrLit(.{ .raw = "\"use strict\"", .value = "use strict", .span = zs }),
         .span = zs,

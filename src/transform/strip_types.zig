@@ -440,7 +440,6 @@ fn inlineConstEnumMember(
         else => return null,
     };
 
-
     const info = const_enums.get(enum_name) orelse {
         try cross_module_refs.append(alloc, .{
             .source_file = "",

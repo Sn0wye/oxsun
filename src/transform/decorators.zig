@@ -11,7 +11,7 @@ pub const DecoratorConfig = struct {
     stage3_needed: ?*bool = null,
 };
 
-const ZERO_SPAN = lexer.token.Span{ .start = 0, .end = 0};
+const ZERO_SPAN = lexer.token.Span{ .start = 0, .end = 0 };
 
 const DECORATE_HELPER: []const u8 =
     "var __decorate = function(decorators, target, key, desc) { var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d; for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r; return c > 3 && r && Object.defineProperty(target, key, r), r; };";
@@ -479,7 +479,6 @@ fn makeVarDecl(arena: *ast.Arena, alloc: std.mem.Allocator, name: []const u8, in
     declarator[0] = .{ .id = id, .init = init, .type_ann = null, .span = ZERO_SPAN };
     return arena.pushVarDecl(.{ .kind = .@"var", .declarators = declarator, .span = ZERO_SPAN });
 }
-
 
 fn s3StrLit(arena: *ast.Arena, alloc: std.mem.Allocator, text: []const u8) !NodeId {
     var raw = std.ArrayListUnmanaged(u8).empty;
