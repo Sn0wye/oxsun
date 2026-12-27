@@ -207,6 +207,10 @@ jobs:
             exit 0
           fi
 
+          if [ ! -f "./packages/transform/dist/main.d.ts" ]; then
+            npm run --prefix "./packages/transform" build
+          fi
+
           npm run --prefix "$DIR" build
           echo "Publishing $PACKAGE@$VERSION..."
           npm publish "$DIR" --provenance --access public
