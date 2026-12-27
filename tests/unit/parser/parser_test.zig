@@ -466,3 +466,37 @@ test "throw rejects illegal newline before expression" {
 
     try testing.expect(parsed.diags.hasErrors());
 }
+
+test "class methods named set and get with overloads and accessors" {
+    const alloc = testing.allocator;
+    const src =
+        \\class Box {
+        \\  private _val = 0
+        \\  set(k: 'mode', v: boolean): this
+        \\  set(k: string, v: unknown): this {
+        \\    return this
+        \\  }
+        \\  get(k: 'mode'): boolean
+        \\  get(k: string): unknown {
+        \\    return k
+        \\  }
+        \\  get val(): number {
+        \\    return this._val
+        \\  }
+        \\  set val(v: number) {
+        \\    this._val = v
+        \\  }
+        \\}
+    ;
+    const out = try stripAndRender(src, alloc);
+    defer alloc.free(out);
+
+    try expectContains(out, "set(k, v) {");
+    try expectContains(out, "get(k) {");
+    try expectContains(out, "get val() {");
+    try expectContains(out, "set val(v) {");
+    try testing.expect(std.mem.indexOf(u8, out, ": this") == null);
+    try testing.expect(std.mem.indexOf(u8, out, ": unknown") == null);
+    try testing.expect(std.mem.indexOf(u8, out, ": number") == null);
+    try testing.expect(std.mem.indexOf(u8, out, ": boolean") == null);
+}
