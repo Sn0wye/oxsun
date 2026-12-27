@@ -1,0 +1,60 @@
+import { describe, expect, it } from '@jest/globals'
+import defaultTransformer, {
+  canInstrument,
+  createTransformer,
+  getCacheKey,
+  process as processSource,
+} from '../src/index.js'
+
+describe('transformer', () => {
+  it('exports default and named transformer members', () => {
+    expect(canInstrument).toBe(false)
+    expect(defaultTransformer.canInstrument).toBe(false)
+    expect(typeof createTransformer).toBe('function')
+    expect(typeof defaultTransformer.createTransformer).toBe('function')
+    expect(typeof processSource).toBe('function')
+    expect(typeof defaultTransformer.process).toBe('function')
+    expect(typeof getCacheKey).toBe('function')
+    expect(typeof defaultTransformer.getCacheKey).toBe('function')
+  })
+
+  it('transforms TypeScript with sourcemap by default', () => {
+    const result = processSource('export const add = (a: number, b: number): number => a + b', 'math.ts')
+    expect(result.code).toMatch(/export const add/)
+    expect(result.code).not.toMatch(/: number/)
+    expect(typeof result.map).toBe('string')
+    const parsedMap = JSON.parse(result.map as string)
+    expect(parsedMap.version).toBe(3)
+  })
+
+  it('omits map when sourcemap is false', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    const result = transformer.process('export const value: string = "ok"', 'value.ts')
+    expect(result.code).toMatch(/export const value\s*=\s*"ok"/)
+    expect(result.map).toBeUndefined()
+  })
+
+  it('transforms TSX with automatic React runtime', () => {
+    const transformer = createTransformer({
+      jsc: {
+        transform: {
+          react: { runtime: 'automatic' },
+        },
+      },
+      sourcemap: false,
+    })
+    const result = transformer.process(
+      'export const Hello = (name: string) => <div>{name}</div>',
+      'Hello.tsx',
+    )
+    expect(result.code).toMatch(/_jsx\("div"/)
+    expect(result.code).not.toMatch(/: string/)
+  })
+
+  it('transforms plain JS, JSX and MJS files', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    expect(transformer.process('export const x = 1 + 2', 'plain.js').code).toMatch(/export const x/)
+    expect(transformer.process('export const El = () => <span />', 'el.jsx').code).toMatch(/span/)
+    expect(transformer.process('export const m = 7', 'mod.mjs').code).toMatch(/export const m/)
+  })
+})

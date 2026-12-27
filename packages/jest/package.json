@@ -36,10 +36,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "postbuild": "tsc-alias -f -p tsconfig.build.json",
+    "test": "node --no-warnings --experimental-vm-modules ../../node_modules/jest/bin/jest.js",
     "prepack": "npm run build"
   },
   "devDependencies": {
+    "@jest/globals": "^30.0.0",
     "@types/node": "^26.4.0",
+    "jest": "^30.0.0",
     "tsc-alias": "^1.9.2",
     "typescript": "^7.0.2"
   },
