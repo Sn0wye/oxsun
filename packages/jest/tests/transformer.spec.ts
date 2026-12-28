@@ -189,4 +189,22 @@ describe('transformer', () => {
     expect(result.code).toMatch(/await z\(\)/)
     expect(() => new vm.Script(result.code)).not.toThrow()
   })
+
+  it('strips type annotations from catch clause bindings', () => {
+    const transformer = createTransformer({ sourcemap: false })
+    const cases = [
+      'try { doSomething() } catch (error: unknown) { handleError(error) }',
+      'try { doSomething() } catch (error: any) { handleError(error) }',
+      'try { doSomething() } catch (err) { handleError(err) }',
+      'try { doSomething() } catch { handleError() }',
+      'try { a() } catch (error: unknown) { b(error) } finally { c() }',
+    ]
+    for (const source of cases) {
+      const result = transformer.process(source, 'catch.ts')
+      expect(result.code).not.toMatch(/: unknown/)
+      expect(result.code).not.toMatch(/: any/)
+      expect(result.code).not.toMatch(/catch\s*\([^)]*:/)
+      expect(() => new vm.Script(result.code)).not.toThrow()
+    }
+  })
 })

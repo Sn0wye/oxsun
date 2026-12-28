@@ -333,3 +333,34 @@ test "typed arrow params after JSX text that does not lex as JS are stripped" {
     defer alloc.free(out);
     try testing.expect(std.mem.indexOf(u8, out, "(x) => g((y) => y));") != null);
 }
+
+test "catch clause type annotations are stripped in fast path" {
+    const alloc = testing.allocator;
+    const cases = [_]struct { input: []const u8, expected: []const u8 }{
+        .{
+            .input = "try { doSomething() } catch (error: unknown) { handleError(error) }",
+            .expected = "try { doSomething() } catch (error) { handleError(error) }",
+        },
+        .{
+            .input = "try { doSomething() } catch (error: any) { handleError(error) }",
+            .expected = "try { doSomething() } catch (error) { handleError(error) }",
+        },
+        .{
+            .input = "try { doSomething() } catch (err) { handleError(err) }",
+            .expected = "try { doSomething() } catch (err) { handleError(err) }",
+        },
+        .{
+            .input = "try { doSomething() } catch { const o = { a: 1 }; handleError(o) }",
+            .expected = "try { doSomething() } catch { const o = { a: 1 }; handleError(o) }",
+        },
+        .{
+            .input = "try { a() } catch (error: unknown) { b(error) } finally { c() }",
+            .expected = "try { a() } catch (error) { b(error) } finally { c() }",
+        },
+    };
+    for (cases) |c| {
+        const out = (try fast_strip.tryFastTsStrip(c.input, alloc)) orelse return error.ExpectedFastPath;
+        defer alloc.free(out);
+        try testing.expectEqualStrings(c.expected, out);
+    }
+}

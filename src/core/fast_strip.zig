@@ -389,7 +389,7 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
             if (nk != .ident and nk != .lbrace and nk != .kw_extends and nk != .kw_implements) return null;
             expect_class_brace = true;
         }
-        if (k == .kw_function) {
+        if (k == .kw_function or (k == .kw_catch and lx.peek().kind == .lparen)) {
             in_fn_header_paren = true;
             fn_header_paren_depth = paren_depth;
             fn_header_brace_depth = brace_depth;
@@ -986,7 +986,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
             if (nk != .ident and nk != .lbrace and nk != .kw_extends and nk != .kw_implements) return false;
             expect_class_brace = true;
         }
-        if (k == .kw_function) {
+        if (k == .kw_function or (st.is_ts and k == .kw_catch and lx.peek().kind == .lparen)) {
             in_fn_header_paren = true;
             fn_header_paren_depth = paren_depth;
             fn_header_brace_depth = brace_depth;
