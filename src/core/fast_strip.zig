@@ -42,7 +42,8 @@ fn skipGenericArgs(lx: *Lexer) bool {
         const t = lx.next();
         if (!guard.accepts(t.kind)) return false;
         switch (t.kind) {
-            .eof, .invalid, .semicolon => return false,
+            // An unmatched closer ends the enclosing expression, so `<` was a comparison.
+            .eof, .invalid, .semicolon, .rparen, .rbrace, .rbracket => return false,
             .lt => depth += 1,
             .gt => depth -= 1,
             .gt2 => {
