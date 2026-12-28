@@ -153,6 +153,14 @@ test "type alias without semicolon does not swallow next statement" {
     try testing.expectEqualStrings("\nexport const x = \"hi\"", out);
 }
 
+test "chained comparisons are not stripped as type arguments" {
+    const alloc = testing.allocator;
+    const src = "if (a < b && c > (d)) f(a < b || c > (d), g<string>(a));";
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+    try testing.expectEqualStrings("if (a < b && c > (d)) f(a < b || c > (d), g(a));", out);
+}
+
 test "labeled statement at top level is preserved" {
     const alloc = testing.allocator;
     const src = "loop: while (true) { break loop; }";

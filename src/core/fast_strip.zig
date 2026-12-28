@@ -54,7 +54,7 @@ fn skipGenericArgs(lx: *Lexer) bool {
             .lparen => if (!skipBalanced(lx, .lparen, .rparen)) return false,
             .lbrace => if (!skipBalanced(lx, .lbrace, .rbrace)) return false,
             .lbracket => if (!skipBalanced(lx, .lbracket, .rbracket)) return false,
-            else => {},
+            else => if (lexer_mod.token.isExprOnlyOperator(t.kind)) return false,
         }
     }
     return true;

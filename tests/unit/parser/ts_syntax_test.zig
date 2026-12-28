@@ -27,6 +27,20 @@ test "comparison after call is not eaten as type arguments" {
     try testing.expect(std.mem.indexOf(u8, out, "const w = 2;") != null);
 }
 
+test "chained comparisons are not parsed as type arguments" {
+    const alloc = testing.allocator;
+    const out = try renderTs(
+        \\x = a < b && c > (d);
+        \\y = a < b || c > (d);
+        \\z = f<{ -readonly [K in T]+?: -1 }>(a);
+    , alloc);
+    defer alloc.free(out);
+
+    try testing.expect(std.mem.indexOf(u8, out, "a < b && c > ") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "a < b || c > ") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "z = f(a)") != null);
+}
+
 test "nested generics ending in >> keep the initializer" {
     const alloc = testing.allocator;
     const out = try renderTs("const v: Array<Array<number>> = []\nconst w = 2\n", alloc);

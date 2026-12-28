@@ -245,7 +245,7 @@ pub fn ltStartsTypeArgsCall(self: *Parser) bool {
                 }
             },
             .eof => return false,
-            else => {},
+            else => if (lexer_mod.token.isExprOnlyOperator(t.kind)) return false,
         }
     }
     return false;

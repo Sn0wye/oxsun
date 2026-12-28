@@ -232,6 +232,31 @@ pub const TokenKind = enum {
     invalid,
 };
 
+/// Operators that are valid in expressions but never inside a type argument list,
+/// so seeing one after `<` means the `<` was a comparison.
+/// `+` and `-` are left out because mapped types and negative literals use them.
+pub fn isExprOnlyOperator(k: TokenKind) bool {
+    return switch (k) {
+        .amp2,
+        .pipe2,
+        .question2,
+        .eq2,
+        .eq3,
+        .bang_eq,
+        .bang_eq2,
+        .lt_eq,
+        .star,
+        .star2,
+        .slash,
+        .percent,
+        .caret,
+        .plus2,
+        .minus2,
+        => true,
+        else => false,
+    };
+}
+
 pub const Token = struct {
     kind: TokenKind,
     span: Span,
