@@ -425,3 +425,16 @@ test "await preserves parentheses around assignment expressions" {
     try testing.expect(std.mem.indexOf(u8, out, "await (a &&= b)") != null);
     try testing.expect(std.mem.indexOf(u8, out, "await (a += b)") != null);
 }
+
+fn jsHasErrors(source: []const u8) !bool {
+    var parsed = try util.parse(source, testing.allocator, .{ .typescript = false, .jsx = false });
+    defer parsed.deinit();
+    return parsed.diags.hasErrors();
+}
+
+test "duplicate __proto__ is rejected in object literals only" {
+    try testing.expect(try jsHasErrors("x = { __proto__: a, __proto__: b }\n"));
+    try testing.expect(try jsHasErrors("x = { '__proto__': a, __proto__: b }\n"));
+    try testing.expect(!try jsHasErrors("x = { __proto__: a, ['__proto__']: b }\n"));
+    try testing.expect(!try jsHasErrors("({ __proto__: a, __proto__: b } = x)\n"));
+}

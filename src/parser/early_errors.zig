@@ -628,21 +628,21 @@ fn checkClasses(arena: *const ast.Arena, alloc: std.mem.Allocator, is_module: bo
     return null;
 }
 
+/// Scans every node, so only call it once a duplicate `__proto__` has been found.
+fn isAssignTarget(arena: *const ast.Arena, id: NodeId) bool {
+    for (arena.nodes.items) |n| {
+        if (n == .assign_expr and n.assign_expr.op == .eq and n.assign_expr.left == id) return true;
+    }
+    return false;
+}
+
 fn checkObjectAccessors(arena: *const ast.Arena, alloc: std.mem.Allocator, root_strict: bool) ?Error {
     for (arena.nodes.items, 0..) |n, idx| {
         if (n != .object_expr) continue;
-        // Skip duplicate __proto__ check for destructuring assignment targets.
-        var is_assign_lhs = false;
-        for (arena.nodes.items) |p| {
-            if (p == .assign_expr and p.assign_expr.op == .eq and p.assign_expr.left == @as(u32, @intCast(idx))) {
-                is_assign_lhs = true;
-                break;
-            }
-        }
         var has_proto_kv = false;
         for (n.object_expr.props) |p| switch (p) {
             .kv => |kv| {
-                if (!is_assign_lhs and !kv.computed) {
+                if (!kv.computed) {
                     const kn = arena.get(kv.key).*;
                     const is_proto = switch (kn) {
                         .ident => |id| std.mem.eql(u8, id.name, "__proto__"),
@@ -650,7 +650,7 @@ fn checkObjectAccessors(arena: *const ast.Arena, alloc: std.mem.Allocator, root_
                         else => false,
                     };
                     if (is_proto) {
-                        if (has_proto_kv) {
+                        if (has_proto_kv and !isAssignTarget(arena, @intCast(idx))) {
                             return .{ .span = kn.span(), .message = "Duplicate __proto__ fields are not allowed in object literals" };
                         }
                         has_proto_kv = true;
