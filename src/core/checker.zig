@@ -123,6 +123,8 @@ pub const Checker = struct {
     depth: u8 = 0,
     files_loaded: usize = 0,
     shared_files_loaded: ?*usize = null,
+    /// Built on the first report so files without errors don't pay for it.
+    line_index: ?lexer.token.LineIndex = null,
 
     const MAX_IMPORT_DEPTH: u8 = 8;
     const MAX_IMPORTED_FILES: usize = 64;
@@ -160,7 +162,8 @@ pub const Checker = struct {
 
     fn report(self: *Checker, span: Span, comptime fmt: []const u8, args: anytype) !void {
         const msg = try std.fmt.allocPrint(self.alloc, fmt, args);
-        const lc = lexer.token.lineColAt(self.source, span.start);
+        if (self.line_index == null) self.line_index = try lexer.token.LineIndex.build(self.alloc, self.source);
+        const lc = self.line_index.?.lookup(span.start);
         try self.diags.add(self.alloc, .{
             .severity = .err,
             .message = msg,
