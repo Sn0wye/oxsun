@@ -37,8 +37,10 @@ fn skipBalanced(lx: *Lexer, open: TokenKind, close: TokenKind) bool {
 
 fn skipGenericArgs(lx: *Lexer) bool {
     var depth: u32 = 1;
+    var guard = lexer_mod.token.TypeArgsGuard{};
     while (depth > 0) {
         const t = lx.next();
+        if (!guard.accepts(t.kind)) return false;
         switch (t.kind) {
             .eof, .invalid, .semicolon => return false,
             .lt => depth += 1,
@@ -51,10 +53,10 @@ fn skipGenericArgs(lx: *Lexer) bool {
                 if (depth <= 3) return true;
                 depth -= 3;
             },
-            .lparen => if (!skipBalanced(lx, .lparen, .rparen)) return false,
-            .lbrace => if (!skipBalanced(lx, .lbrace, .rbrace)) return false,
-            .lbracket => if (!skipBalanced(lx, .lbracket, .rbracket)) return false,
-            else => if (lexer_mod.token.isExprOnlyOperator(t.kind)) return false,
+            .lparen => if (!skipBalanced(lx, .lparen, .rparen) or !guard.accepts(.rparen)) return false,
+            .lbrace => if (!skipBalanced(lx, .lbrace, .rbrace) or !guard.accepts(.rbrace)) return false,
+            .lbracket => if (!skipBalanced(lx, .lbracket, .rbracket) or !guard.accepts(.rbracket)) return false,
+            else => {},
         }
     }
     return true;

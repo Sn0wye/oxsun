@@ -41,6 +41,26 @@ test "chained comparisons are not parsed as type arguments" {
     try testing.expect(std.mem.indexOf(u8, out, "z = f(a)") != null);
 }
 
+test "comparisons with a ternary or arithmetic are not parsed as type arguments" {
+    const alloc = testing.allocator;
+    const out = try renderTs(
+        \\x1 = a < b ? c : d > (e);
+        \\x2 = a < b + c > (e);
+        \\x3 = a < b - 1 > (e);
+        \\x4 = f<A extends B ? C : D>(a);
+        \\x5 = f<-1 | -2>(a);
+        \\x6 = f<(p?: A) => B, [C?]>(a);
+    , alloc);
+    defer alloc.free(out);
+
+    try testing.expect(std.mem.indexOf(u8, out, "x1 = a < b ? c : d > ") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "x2 = a < b + c > ") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "x3 = a < b - 1 > ") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "x4 = f(a)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "x5 = f(a)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "x6 = f(a)") != null);
+}
+
 test "nested generics ending in >> keep the initializer" {
     const alloc = testing.allocator;
     const out = try renderTs("const v: Array<Array<number>> = []\nconst w = 2\n", alloc);
