@@ -153,6 +153,41 @@ test "type alias without semicolon does not swallow next statement" {
     try testing.expectEqualStrings("\nexport const x = \"hi\"", out);
 }
 
+test "chained comparisons are not stripped as type arguments" {
+    const alloc = testing.allocator;
+    const src = "if (a < b && c > (d)) f(a < b || c > (d), g<string>(a));";
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+    try testing.expectEqualStrings("if (a < b && c > (d)) f(a < b || c > (d), g(a));", out);
+}
+
+test "comparisons with a ternary or arithmetic are not stripped as type arguments" {
+    const alloc = testing.allocator;
+    const same = [_][]const u8{
+        "x = a < b ? c : d > (e);",
+        "x = a < f(b) ? c : d > (e);",
+        "x = a < b + c > (e);",
+        "x = a < b - 1 > (e);",
+        "x = a < b?.c > (e);",
+    };
+    for (same) |src| {
+        const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+        defer alloc.free(out);
+        try testing.expectEqualStrings(src, out);
+    }
+    const generic = [_][]const u8{
+        "x = f<A extends B ? C : D>(a);",
+        "x = f<-1 | -2>(a);",
+        "x = f<{ -readonly [K in T]+?: K }>(a);",
+        "x = f<(p?: A) => B, [C?]>(a);",
+    };
+    for (generic) |src| {
+        const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+        defer alloc.free(out);
+        try testing.expectEqualStrings("x = f(a);", out);
+    }
+}
+
 test "labeled statement at top level is preserved" {
     const alloc = testing.allocator;
     const src = "loop: while (true) { break loop; }";

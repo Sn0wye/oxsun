@@ -217,11 +217,13 @@ pub fn peekIsIndexSignature(self: *Parser) bool {
 
 pub fn ltStartsTypeArgsCall(self: *Parser) bool {
     var lx = self.lx;
+    var guard = lexer_mod.token.TypeArgsGuard{};
     var depth: u32 = 1; // the current `<`
     var nest: u32 = 0; // brackets opened since the current `<`
     var scanned: u32 = 0;
     while (scanned < 4096) : (scanned += 1) {
         const t = lx.next();
+        if (!guard.accepts(t.kind)) return false;
         switch (t.kind) {
             .lt => depth += 1,
             .gt => {
