@@ -244,3 +244,36 @@ test "class methods named set and get with return types strip annotations in fas
     try testing.expect(std.mem.indexOf(u8, out, "get size()") != null);
     try testing.expect(std.mem.indexOf(u8, out, "set size(v)") != null);
 }
+
+test "nested callbacks strip typed params at every level" {
+    const alloc = testing.allocator;
+    const src =
+        \\d("a", (x: number) => {
+        \\  d((1 + 2), (y: string, z?: number) => {
+        \\    d(((w: number) => w)(3), g(h(x)))
+        \\  });
+        \\  d((v: number) => v);
+        \\});
+        \\d((u: number) => u);
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expectEqualStrings(
+        \\d("a", (x) => {
+        \\  d((1 + 2), (y, z) => {
+        \\    d(((w) => w)(3), g(h(x)))
+        \\  });
+        \\  d((v) => v);
+        \\});
+        \\d((u) => u);
+    , out);
+}
+
+test "typed arrow params after JSX text that does not lex as JS are stripped" {
+    const alloc = testing.allocator;
+    const src = "f(<p>don't</p>, (x: number) => g((y: number) => y));";
+    const out = (try fast_strip.tryFastTsxStrip(src, true, "react", alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+    try testing.expect(std.mem.indexOf(u8, out, "(x) => g((y) => y));") != null);
+}
