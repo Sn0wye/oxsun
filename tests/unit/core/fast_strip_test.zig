@@ -134,6 +134,27 @@ test "ASI: multiline union type followed by return" {
     , out);
 }
 
+test "less-than is not paired with a greater-than outside its own brackets" {
+    const alloc = testing.allocator;
+    const src =
+        \\function f(a: number, b: number, c: number) {
+        \\  if (a < b) return a
+        \\  if (b > (c)) return b
+        \\  return id<{ x: number; y: [number] }>(c)
+        \\}
+    ;
+    const out = (try fast_strip.tryFastTsStrip(src, alloc)) orelse return error.ExpectedFastPath;
+    defer alloc.free(out);
+
+    try testing.expectEqualStrings(
+        \\function f(a, b, c) {
+        \\  if (a < b) return a
+        \\  if (b > (c)) return b
+        \\  return id(c)
+        \\}
+    , out);
+}
+
 test "ternary with parenthesized consequent keeps colon branch" {
     const alloc = testing.allocator;
     const src = "export const x = cond ? (a + b) : c;";
