@@ -218,6 +218,7 @@ pub fn peekIsIndexSignature(self: *Parser) bool {
 pub fn ltStartsTypeArgsCall(self: *Parser) bool {
     var lx = self.lx;
     var depth: u32 = 1; // the current `<`
+    var nest: u32 = 0; // brackets opened since the current `<`
     var scanned: u32 = 0;
     while (scanned < 4096) : (scanned += 1) {
         const t = lx.next();
@@ -244,6 +245,13 @@ pub fn ltStartsTypeArgsCall(self: *Parser) bool {
                     return n == .lparen or n == .question_dot or n == .template_no_sub or n == .template_head or (self.in_decorator and n == .rparen);
                 }
             },
+            .lparen, .lbracket, .lbrace => nest += 1,
+            // Leaving the enclosing brackets or statement means `<` was a comparison.
+            .rparen, .rbracket, .rbrace => {
+                if (nest == 0) return false;
+                nest -= 1;
+            },
+            .semicolon => if (nest == 0) return false,
             .eof => return false,
             else => {},
         }

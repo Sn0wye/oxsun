@@ -565,3 +565,19 @@ test "type annotations and assertions without semicolons preserve next statement
     try testing.expect(std.mem.indexOf(u8, out, "return r;") != null);
     try testing.expect(std.mem.indexOf(u8, out, "throw err;") != null);
 }
+
+test "less-than is not paired with a greater-than outside its own brackets or statement" {
+    const alloc = testing.allocator;
+    const out = try renderTs(
+        \\for (let i = 0; i < n; i++) f(i)
+        \\if (a < b) g()
+        \\if (c > (d)) h()
+        \\k<{ a: 1; b: (x: [1]) => 2 }>(1)
+    , alloc);
+    defer alloc.free(out);
+
+    try testing.expect(std.mem.indexOf(u8, out, "i < n; i++") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "if (a < b)") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "if (c > d)") != null or std.mem.indexOf(u8, out, "if (c > (d))") != null);
+    try testing.expect(std.mem.indexOf(u8, out, "k(1)") != null);
+}
