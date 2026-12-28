@@ -380,3 +380,18 @@ test "handles circular re-exports and sequential checks without crashing" {
         try expectNoErrors(res_b);
     }
 }
+
+test "reports line and column for every error across LF, CRLF and CR" {
+    const src = "const a: string = 1\n\r\n  const b: string = 2\r\n\rconst c: string = 3\n";
+    var res = try compileWithCheck(src, "test.ts", true, testing.allocator);
+    defer res.deinit(testing.allocator);
+
+    try testing.expectEqual(@as(usize, 3), res.diagnostics.len);
+    const lineColAt = @import("lexer").token.lineColAt;
+    for (res.diagnostics, [_][]const u8{ "1", "2", "3" }) |d, value| {
+        const init = std.mem.indexOf(u8, src, value).?;
+        const line = lineColAt(src, @intCast(init)).line;
+        try testing.expectEqual(line, d.line);
+        try testing.expect(d.col >= 1 and d.col <= lineColAt(src, @intCast(init)).col);
+    }
+}
