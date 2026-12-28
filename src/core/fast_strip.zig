@@ -63,20 +63,60 @@ fn skipGenericArgs(lx: *Lexer) bool {
     return true;
 }
 
-fn isArrowParamList(lx_in: Lexer) bool {
-    var lx = lx_in;
-    var depth: u32 = 1;
-    while (depth > 0) {
-        const t = lx.next();
-        switch (t.kind) {
-            .eof, .invalid => return false,
-            .lparen => depth += 1,
-            .rparen => depth -= 1,
-            else => {},
+/// Answers "does the paren group opened here end in `=>`?" for the main scan.
+/// One lookahead from an outer `(` records the answer for every `(` nested in it,
+/// so nested calls and callbacks are not scanned again at each level.
+const ArrowParens = struct {
+    const Entry = struct { start: u32, is_arrow: bool };
+
+    alloc: std.mem.Allocator,
+    /// Ordered by `start`.
+    entries: std.ArrayListUnmanaged(Entry) = .empty,
+    open: std.ArrayListUnmanaged(usize) = .empty,
+    cursor: usize = 0,
+
+    fn deinit(self: *ArrowParens) void {
+        self.entries.deinit(self.alloc);
+        self.open.deinit(self.alloc);
+    }
+
+    /// Call when the main scan jumps ahead, since recorded answers may no longer match its tokens.
+    fn reset(self: *ArrowParens) void {
+        self.entries.clearRetainingCapacity();
+        self.cursor = 0;
+    }
+
+    /// `lx` must be positioned right after the `(` that starts at `start`.
+    fn isParamList(self: *ArrowParens, lx: Lexer, start: u32) !bool {
+        while (self.cursor < self.entries.items.len) : (self.cursor += 1) {
+            const entry = self.entries.items[self.cursor];
+            if (entry.start == start) return entry.is_arrow;
+            if (entry.start > start) break;
+        }
+        try self.scan(lx, start);
+        return self.entries.items[0].is_arrow;
+    }
+
+    fn scan(self: *ArrowParens, lx_in: Lexer, start: u32) !void {
+        var lx = lx_in;
+        self.reset();
+        self.open.clearRetainingCapacity();
+        try self.entries.append(self.alloc, .{ .start = start, .is_arrow = false });
+        try self.open.append(self.alloc, 0);
+        while (self.open.items.len > 0) {
+            const t = lx.next();
+            switch (t.kind) {
+                .eof, .invalid => return,
+                .lparen => {
+                    try self.open.append(self.alloc, self.entries.items.len);
+                    try self.entries.append(self.alloc, .{ .start = t.span.start, .is_arrow = false });
+                },
+                .rparen => self.entries.items[self.open.pop().?].is_arrow = lx.peek().kind == .arrow,
+                else => {},
+            }
         }
     }
-    return lx.peek().kind == .arrow;
-}
+};
 
 fn isTypeContinueAfter(k: TokenKind) bool {
     return switch (k) {
@@ -269,6 +309,8 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
     var fn_header_brace_depth: u32 = 0;
     var in_var_decl = false;
     var ternary_depth: u32 = 0;
+    var arrow_parens = ArrowParens{ .alloc = alloc };
+    defer arrow_parens.deinit();
 
     while (true) {
         const tok = lx.next();
@@ -359,11 +401,12 @@ pub fn tryFastTsStrip(src: []const u8, alloc: std.mem.Allocator) !?[]u8 {
         }
 
         if (k == .lparen) {
-            if (!in_fn_header_paren and isArrowParamList(lx)) {
+            const is_arrow_params = try arrow_parens.isParamList(lx, tok.span.start);
+            if (!in_fn_header_paren and is_arrow_params) {
                 in_fn_header_paren = true;
                 fn_header_paren_depth = paren_depth;
                 fn_header_brace_depth = brace_depth;
-            } else if (in_fn_header_paren and isArrowParamList(lx)) {
+            } else if (in_fn_header_paren and is_arrow_params) {
                 return null;
             }
             paren_depth += 1;
@@ -852,6 +895,8 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
     var fn_header_brace_depth: u32 = 0;
     var in_var_decl = false;
     var ternary_depth: u32 = 0;
+    var arrow_parens = ArrowParens{ .alloc = st.alloc };
+    defer arrow_parens.deinit();
 
     while (true) {
         const tok = lx.next();
@@ -874,6 +919,7 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
             lx.pos = @intCast(i);
             lx.peeked = null;
             lx.last_kind = .rparen;
+            arrow_parens.reset();
             copy_start = i;
             prev_kind = .rparen;
             continue;
@@ -952,11 +998,12 @@ fn emitTsxRange(st: *JsxState, src: []const u8, out: *std.ArrayListUnmanaged(u8)
         }
 
         if (k == .lparen) {
-            if (st.is_ts and !in_fn_header_paren and isArrowParamList(lx)) {
+            const is_arrow_params = st.is_ts and try arrow_parens.isParamList(lx, tok.span.start);
+            if (!in_fn_header_paren and is_arrow_params) {
                 in_fn_header_paren = true;
                 fn_header_paren_depth = paren_depth;
                 fn_header_brace_depth = brace_depth;
-            } else if (st.is_ts and in_fn_header_paren and isArrowParamList(lx)) {
+            } else if (in_fn_header_paren and is_arrow_params) {
                 return false;
             }
             paren_depth += 1;
